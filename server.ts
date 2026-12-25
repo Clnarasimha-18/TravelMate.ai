@@ -190,7 +190,7 @@ function handleGeminiError(res: Response, err: unknown) {
   });
 }
 
-async function startServer() {
+export function createApiApp() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
@@ -1287,6 +1287,12 @@ async function startServer() {
     return res.status(result.sent ? 200 : result.configured ? 502 : 400).json(result);
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = createApiApp();
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1314,7 +1320,9 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start TravelMate AI server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start TravelMate AI server:', err);
+    process.exit(1);
+  });
+}
