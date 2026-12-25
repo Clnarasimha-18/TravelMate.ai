@@ -12,21 +12,7 @@ import {
   Vote,
   X,
 } from 'lucide-react';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import { db, OperationType, reportFirestoreError } from '../../lib/firebase';
+import { OperationType, reportSupabaseError, supabase } from '../../lib/supabase';
 import {
   clampStr,
   FIRESTORE_ID_REGEX,
@@ -120,32 +106,33 @@ export function PollsPage() {
   }, []);
 
   const loadMyPolls = useCallback(async () => {
-    if (!user) return;
+    if (!user || !supabase) {
+      setLoadingList(false);
+      return;
+    }
     setLoadingList(true);
     try {
-      const q = query(
-        collection(db, 'polls'),
-        where('creatorId', '==', user.uid),
-        limit(30),
-      );
-      const snap = await getDocs(q);
-      const rows: FriendPoll[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          creatorId: String(data.creatorId ?? ''),
-          creatorName: String(data.creatorName ?? 'Friend'),
-          title: String(data.title ?? ''),
-          question: String(data.question ?? ''),
-          category: (data.category as PollCategory) ?? 'general',
-          options: Array.isArray(data.options) ? data.options : [],
-          allowMultiple: Boolean(data.allowMultiple),
-          status: data.status === 'closed' ? 'closed' : 'open',
-        };
-      });
+      const { data, error } = await supabase
+        .from('polls')
+        .select('*')
+        .eq('creator_id', user.uid)
+        .order('created_at', { ascending: false })
+        .limit(30);
+      if (error) throw error;
+      const rows: FriendPoll[] = (data ?? []).map((row) => ({
+        id: String(row.id),
+        creatorId: String(row.creator_id ?? ''),
+        creatorName: String(row.creator_name ?? 'Friend'),
+        title: String(row.title ?? ''),
+        question: String(row.question ?? ''),
+        category: (row.category as PollCategory) ?? 'general',
+        options: Array.isArray(row.options) ? row.options : [],
+        allowMultiple: Boolean(row.allow_multiple),
+        status: row.status === 'closed' ? 'closed' : 'open',
+      }));
       setMyPolls(rows);
     } catch (err) {
-      setFormError(reportFirestoreError(err, OperationType.LIST, 'polls'));
+      setFormError(reportSupabaseError(err, OperationType.LIST, 'polls'));
     } finally {
       setLoadingList(false);
     }
@@ -180,24 +167,29 @@ export function PollsPage() {
     setFormError(null);
 
     async function loadOne() {
+      if (!supabase) return;
       try {
-        const snap = await getDoc(doc(db, 'polls', trimmedId));
+        const { data, error } = await supabase
+          .from('polls')
+          .select('*')
+          .eq('id', trimmedId)
+          .maybeSingle();
         if (cancelled) return;
-        if (!snap.exists()) {
+        if (error) throw error;
+        if (!data) {
           setActivePoll(null);
           setFormError(td('Poll not found. Check the invite link or create a new poll.'));
           return;
         }
-        const data = snap.data();
         setActivePoll({
-          id: snap.id,
-          creatorId: String(data.creatorId ?? ''),
-          creatorName: String(data.creatorName ?? 'Friend'),
+          id: String(data.id),
+          creatorId: String(data.creator_id ?? ''),
+          creatorName: String(data.creator_name ?? 'Friend'),
           title: String(data.title ?? ''),
           question: String(data.question ?? ''),
           category: (data.category as PollCategory) ?? 'general',
           options: Array.isArray(data.options) ? data.options : [],
-          allowMultiple: Boolean(data.allowMultiple),
+          allowMultiple: Boolean(data.allow_multiple),
           status: data.status === 'closed' ? 'closed' : 'open',
         });
       } catch (err) {
@@ -215,38 +207,58 @@ export function PollsPage() {
     };
   }, [user, activePollIdParam]);
 
-  // Real-time live vote tally listener for active poll
+  // Real-time live vote tally listener for active poll via Supabase Realtime
   useEffect(() => {
-    if (!user || !activePoll) {
+    if (!user || !activePoll || !supabase) {
       setVotes([]);
       return;
     }
-    const q = query(collection(db, 'polls', activePoll.id, 'votes'), limit(100));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const rows: PollVote[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            pollId: String(data.pollId ?? activePoll.id),
-            voterId: String(data.voterId ?? d.id),
-            voterName: String(data.voterName ?? 'Friend'),
-            selectedOptionIds: Array.isArray(data.selectedOptionIds)
-              ? data.selectedOptionIds.map(String)
-              : [],
-          };
-        });
-        setVotes(rows);
-        const mine = rows.find((v) => v.voterId === user.uid);
-        if (mine) {
-          setSelectedOptionIds(mine.selectedOptionIds);
-        }
-      },
-      (err) => {
-        setFormError(reportFirestoreError(err, OperationType.LIST, `polls/${activePoll.id}/votes`));
-      },
-    );
-    return unsub;
+    const client = supabase;
+    let cancelled = false;
+
+    const refreshVotes = async () => {
+      const { data, error } = await client
+        .from('poll_votes')
+        .select('*')
+        .eq('poll_id', activePoll.id)
+        .limit(100);
+      if (cancelled) return;
+      if (error) {
+        setFormError(reportSupabaseError(error, OperationType.LIST, `poll_votes/${activePoll.id}`));
+        return;
+      }
+      const rows: PollVote[] = (data ?? []).map((row) => ({
+        pollId: String(row.poll_id ?? activePoll.id),
+        voterId: String(row.voter_id ?? ''),
+        voterName: String(row.voter_name ?? 'Friend'),
+        selectedOptionIds: Array.isArray(row.selected_option_ids)
+          ? row.selected_option_ids.map(String)
+          : [],
+      }));
+      setVotes(rows);
+      const mine = rows.find((v) => v.voterId === user.uid);
+      if (mine) {
+        setSelectedOptionIds(mine.selectedOptionIds);
+      }
+    };
+
+    void refreshVotes();
+
+    const channel = client
+      .channel(`poll-votes-${activePoll.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'poll_votes', filter: `poll_id=eq.${activePoll.id}` },
+        () => {
+          void refreshVotes();
+        },
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      void client.removeChannel(channel);
+    };
   }, [user, activePoll]);
 
   const tally = useMemo(
@@ -298,13 +310,24 @@ export function PollsPage() {
     }
 
     const newId = sanitizeFirestoreId(`poll-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+    if (!supabase) {
+      setFormError(td('Supabase is not configured.'));
+      return;
+    }
     setSubmitting(true);
     try {
-      await setDoc(doc(db, 'polls', newId), {
-        ...parsed.data,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      const { error } = await supabase.from('polls').insert({
+        id: newId,
+        creator_id: parsed.data.creatorId,
+        creator_name: parsed.data.creatorName,
+        title: parsed.data.title,
+        question: parsed.data.question,
+        category: parsed.data.category,
+        options: parsed.data.options,
+        allow_multiple: parsed.data.allowMultiple,
+        status: 'open',
       });
+      if (error) throw error;
       const created: FriendPoll = { id: newId, ...parsed.data };
       setMyPolls((prev) => [created, ...prev]);
       setActivePoll(created);
@@ -315,7 +338,7 @@ export function PollsPage() {
       setOptionInputs(['', '']);
       showNotice(td('Poll created. Share the link with friends so they can vote.'));
     } catch (err) {
-      setFormError(reportFirestoreError(err, OperationType.CREATE, `polls/${newId}`));
+      setFormError(reportSupabaseError(err, OperationType.CREATE, `polls/${newId}`));
     } finally {
       setSubmitting(false);
     }
@@ -354,38 +377,45 @@ export function PollsPage() {
       setFormError(td('Invalid vote selection.'));
       return;
     }
+    if (!supabase) return;
     try {
-      await setDoc(doc(db, 'polls', activePoll.id, 'votes', user.uid), {
-        ...parsed.data,
-        votedAt: serverTimestamp(),
+      const { error } = await supabase.from('poll_votes').upsert({
+        poll_id: activePoll.id,
+        voter_id: user.uid,
+        voter_name: parsed.data.voterName,
+        selected_option_ids: parsed.data.selectedOptionIds,
+        voted_at: new Date().toISOString(),
       });
+      if (error) throw error;
       showNotice(tx('voteSaved'));
     } catch (err) {
-      setFormError(reportFirestoreError(err, OperationType.WRITE, `polls/${activePoll.id}/votes/${user.uid}`));
+      setFormError(reportSupabaseError(err, OperationType.WRITE, `poll_votes/${activePoll.id}/${user.uid}`));
     }
   };
 
   const handleTogglePollStatus = async () => {
-    if (!user || !activePoll) return;
+    if (!user || !activePoll || !supabase) return;
     if (activePoll.creatorId !== user.uid && !isAdmin) return;
     const nextStatus: 'open' | 'closed' = activePoll.status === 'open' ? 'closed' : 'open';
     try {
-      await updateDoc(doc(db, 'polls', activePoll.id), {
-        status: nextStatus,
-        updatedAt: serverTimestamp(),
-      });
+      const { error } = await supabase
+        .from('polls')
+        .update({ status: nextStatus })
+        .eq('id', activePoll.id);
+      if (error) throw error;
       setActivePoll((prev) => (prev ? { ...prev, status: nextStatus } : null));
       setMyPolls((prev) => prev.map((p) => (p.id === activePoll.id ? { ...p, status: nextStatus } : p)));
       showNotice(nextStatus === 'closed' ? td('Poll closed.') : td('Poll reopened.'));
     } catch (err) {
-      setFormError(reportFirestoreError(err, OperationType.UPDATE, `polls/${activePoll.id}`));
+      setFormError(reportSupabaseError(err, OperationType.UPDATE, `polls/${activePoll.id}`));
     }
   };
 
   const handleDeletePoll = async (pollId: string) => {
-    if (!user) return;
+    if (!user || !supabase) return;
     try {
-      await deleteDoc(doc(db, 'polls', pollId));
+      const { error } = await supabase.from('polls').delete().eq('id', pollId);
+      if (error) throw error;
       setMyPolls((prev) => prev.filter((p) => p.id !== pollId));
       if (activePoll?.id === pollId) {
         setActivePoll(null);
@@ -393,7 +423,7 @@ export function PollsPage() {
       }
       showNotice(td('Poll deleted.'));
     } catch (err) {
-      setFormError(reportFirestoreError(err, OperationType.DELETE, `polls/${pollId}`));
+      setFormError(reportSupabaseError(err, OperationType.DELETE, `polls/${pollId}`));
     }
   };
 

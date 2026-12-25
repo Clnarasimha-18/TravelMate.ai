@@ -18,19 +18,6 @@ import {
   type User,
 } from 'firebase/auth';
 import { mapFirebaseAuthError, type AuthModalMode } from './authGate';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
 import type {
   Destination,
   DestinationCategoryId,
@@ -43,12 +30,14 @@ import type {
 import {
   auth,
   BOOTSTRAP_ADMIN_EMAIL,
-  db,
   googleProvider,
-  OperationType,
-  reportFirestoreError,
-  testFirestoreConnection,
 } from '../../lib/firebase';
+import {
+  OperationType,
+  reportSupabaseError,
+  supabase,
+  testSupabaseConnection,
+} from '../../lib/supabase';
 import {
   clampStr,
   destinationOverrideSchema,
@@ -238,24 +227,25 @@ function readJson<T>(key: string, fallback: T): T {
   }
 }
 
-function serializeJourneyForFirestore(uid: string, j: SavedJourney) {
+function serializeJourneyRow(uid: string, j: SavedJourney) {
   return {
-    ownerId: uid,
+    id: sanitizeFirestoreId(j.id),
+    owner_id: uid,
     title: clampStr(j.title, LIMITS.titleMax) || 'Untitled Journey',
-    startDate: clampStr(j.startDate, 32),
-    daysCount: Math.max(1, Math.min(30, Math.round(j.daysCount || 1))),
+    start_date: clampStr(j.startDate, 32),
+    days_count: Math.max(1, Math.min(60, Math.round(j.daysCount || 1))),
     travellers: Math.max(1, Math.min(50, Math.round(j.travellers || 1))),
-    travelMode: j.travelMode,
-    totalBudgetInr: Math.max(0, Math.min(10000000, Number(j.totalBudgetInr || 0))),
+    travel_mode: j.travelMode,
+    total_budget_inr: Math.max(0, Math.min(10000000, Number(j.totalBudgetInr || 0))),
     status: j.status,
     notes: clampStr(j.notes, LIMITS.notesMax),
-    startLocation: j.startLocation,
-    endLocation: j.endLocation,
-    intermediateStops: (j.intermediateStops ?? []).slice(0, LIMITS.maxIntermediateStops),
+    start_location: j.startLocation ?? {},
+    end_location: j.endLocation ?? {},
+    intermediate_stops: (j.intermediateStops ?? []).slice(0, LIMITS.maxIntermediateStops),
     interests: (j.interests ?? []).slice(0, 10).map((s) => clampStr(s, 60)),
-    ...(typeof j.totalDistanceKm === 'number' ? { totalDistanceKm: Math.max(0, j.totalDistanceKm) } : {}),
-    ...(typeof j.totalDurationMinutes === 'number' ? { totalDurationMinutes: Math.max(0, j.totalDurationMinutes) } : {}),
-    ...(j.routeSource ? { routeSource: j.routeSource } : {}),
+    total_distance_km: typeof j.totalDistanceKm === 'number' ? Math.max(0, j.totalDistanceKm) : null,
+    total_duration_minutes: typeof j.totalDurationMinutes === 'number' ? Math.max(0, j.totalDurationMinutes) : null,
+    route_source: j.routeSource ?? null,
   };
 }
 
@@ -304,33 +294,29 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   // Startup connection validation
   useEffect(() => {
-    void testFirestoreConnection();
+    void testSupabaseConnection();
   }, []);
 
-  // Load bounded destination overrides/records (published for visitors, all for verified admins)
+  // Load bounded destination overrides/records from Supabase Postgres
   useEffect(() => {
+    const client = supabase;
+    if (!client) return;
     let active = true;
     async function loadOverrides() {
       try {
-        const q = isAdmin
-          ? query(collection(db, 'destinations'), limit(100))
-          : query(collection(db, 'destinations'), where('status', '==', 'published'), limit(100));
-        const snap = await getDocs(q);
-        if (!active || snap.empty) return;
+        const req = isAdmin
+          ? client!.from('destinations').select('*').limit(100)
+          : client!.from('destinations').select('*').eq('status', 'published').limit(100);
+        const { data: rows, error } = await req;
+        if (!active || error || !rows || rows.length === 0) return;
+
         const patchById = new Map<string, Partial<Destination>>();
-        snap.forEach((docSnap) => {
-          const data = docSnap.data();
-          const created =
-            data.createdAt && typeof data.createdAt.toDate === 'function'
-              ? data.createdAt.toDate().toISOString()
-              : undefined;
-          const updated =
-            data.updatedAt && typeof data.updatedAt.toDate === 'function'
-              ? data.updatedAt.toDate().toISOString()
-              : undefined;
-          patchById.set(docSnap.id, {
-            id: docSnap.id,
-            slug: docSnap.id,
+        for (const data of rows as Record<string, unknown>[]) {
+          const id = typeof data.id === 'string' ? data.id : '';
+          if (!id) continue;
+          patchById.set(id, {
+            id,
+            slug: id,
             name: typeof data.name === 'string' ? data.name : undefined,
             country: typeof data.country === 'string' ? data.country : undefined,
             state: typeof data.state === 'string' ? data.state : undefined,
@@ -339,41 +325,59 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             region: typeof data.region === 'string' ? (data.region as Destination['region']) : undefined,
             category: typeof data.category === 'string' ? (data.category as DestinationCategoryId) : undefined,
             type: typeof data.type === 'string' ? (data.type as Destination['type']) : undefined,
-            shortDescription: typeof data.shortDescription === 'string' ? data.shortDescription : undefined,
-            description: typeof data.description === 'string' && data.description.length > 0 ? data.description : undefined,
+            shortDescription: typeof data.short_description === 'string' ? data.short_description : undefined,
+            description:
+              typeof data.description === 'string' && data.description.length > 0 ? data.description : undefined,
             latitude: typeof data.latitude === 'number' ? data.latitude : undefined,
             longitude: typeof data.longitude === 'number' ? data.longitude : undefined,
-            placeId: typeof data.placeId === 'string' ? data.placeId : undefined,
-            imageUrl: typeof data.imageUrl === 'string' && data.imageUrl.length > 0 ? data.imageUrl : undefined,
-            galleryUrls: Array.isArray(data.galleryUrls)
-              ? data.galleryUrls.filter((u): u is string => typeof u === 'string' && u.length > 0)
+            placeId: typeof data.place_id === 'string' && data.place_id ? data.place_id : undefined,
+            imageUrl:
+              typeof data.image_url === 'string' && data.image_url.length > 0 ? data.image_url : undefined,
+            galleryUrls: Array.isArray(data.gallery_urls)
+              ? data.gallery_urls.filter((u): u is string => typeof u === 'string' && u.length > 0)
               : undefined,
-            travelTips: Array.isArray(data.travelTips)
-              ? data.travelTips.filter((u): u is string => typeof u === 'string' && u.length > 0)
+            travelTips: Array.isArray(data.travel_tips)
+              ? data.travel_tips.filter((u): u is string => typeof u === 'string' && u.length > 0)
               : undefined,
-            isFeatured: typeof data.isFeatured === 'boolean' ? data.isFeatured : undefined,
+            isFeatured: typeof data.is_featured === 'boolean' ? data.is_featured : undefined,
             status: data.status === 'draft' ? 'draft' : 'published',
             translations:
               data.translations && typeof data.translations === 'object'
                 ? (data.translations as Destination['translations'])
                 : undefined,
-            createdAt: created,
-            updatedAt: updated,
+            createdAt: typeof data.created_at === 'string' ? data.created_at : undefined,
+            updatedAt: typeof data.updated_at === 'string' ? data.updated_at : undefined,
             visitingInfo:
-              data.bestSeason || data.idealDuration || data.openingNote || data.entryFeeNote || data.officialSourceLabel
+              data.best_season ||
+              data.ideal_duration ||
+              data.opening_note ||
+              data.entry_fee_note ||
+              data.official_source_label
                 ? {
-                    bestSeason: typeof data.bestSeason === 'string' && data.bestSeason ? data.bestSeason : 'October–March',
-                    idealDuration: typeof data.idealDuration === 'string' && data.idealDuration ? data.idealDuration : '1–2 days',
-                    openingNote: typeof data.openingNote === 'string' && data.openingNote ? data.openingNote : 'Confirm current hours locally.',
-                    entryFeeNote: typeof data.entryFeeNote === 'string' && data.entryFeeNote ? data.entryFeeNote : 'Confirm current fee policy locally.',
+                    bestSeason:
+                      typeof data.best_season === 'string' && data.best_season
+                        ? data.best_season
+                        : 'October–March',
+                    idealDuration:
+                      typeof data.ideal_duration === 'string' && data.ideal_duration
+                        ? data.ideal_duration
+                        : '1–2 days',
+                    openingNote:
+                      typeof data.opening_note === 'string' && data.opening_note
+                        ? data.opening_note
+                        : 'Confirm current hours locally.',
+                    entryFeeNote:
+                      typeof data.entry_fee_note === 'string' && data.entry_fee_note
+                        ? data.entry_fee_note
+                        : 'Confirm current fee policy locally.',
                     officialSourceLabel:
-                      typeof data.officialSourceLabel === 'string' && data.officialSourceLabel
-                        ? data.officialSourceLabel
+                      typeof data.official_source_label === 'string' && data.official_source_label
+                        ? data.official_source_label
                         : 'TravelMate AI Admin',
                   }
                 : undefined,
           });
-        });
+        }
 
         setDestinations((prev) => {
           const existingIds = new Set<string>();
@@ -450,7 +454,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     };
   }, [isAdmin]);
 
-  // Subscribe to Firebase Auth & hydrate Firestore state securely
+  // Subscribe to Firebase Auth & hydrate Supabase Postgres state securely
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       setUser(fbUser);
@@ -459,6 +463,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setIsAdmin(false);
         setSyncStatus('local');
         setProfile(readJson<UserProfile>(PROFILE_KEY, DEFAULT_PROFILE));
+        setAuthReady(true);
+        return;
+      }
+
+      if (!supabase) {
+        setSyncStatus('local');
         setAuthReady(true);
         return;
       }
@@ -473,8 +483,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       let adminFlag = bootstrapAdmin;
       if (!adminFlag && verified) {
         try {
-          const adminDoc = await getDoc(doc(db, 'admins', uid));
-          adminFlag = adminDoc.exists();
+          const { data } = await supabase.from('admins').select('uid').eq('uid', uid).maybeSingle();
+          adminFlag = Boolean(data);
         } catch {
           adminFlag = false;
         }
@@ -482,24 +492,26 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setIsAdmin(adminFlag);
 
       try {
-        // 1. User profile doc (non-PII)
-        const userRef = doc(db, 'users', uid);
-        const userSnap = await getDoc(userRef);
+        // 1. User profile (non-PII)
+        const { data: userRow } = await supabase
+          .from('user_profiles')
+          .select('*')
+          .eq('owner_id', uid)
+          .maybeSingle();
         const fallbackDisplay = clampStr(fbUser.displayName || 'TravelMate User', LIMITS.displayNameMax);
 
-        if (userSnap.exists()) {
-          const d = userSnap.data();
+        if (userRow) {
           setProfile({
             uid,
-            name: typeof d.displayName === 'string' ? d.displayName : fallbackDisplay,
+            name: typeof userRow.display_name === 'string' ? userRow.display_name : fallbackDisplay,
             email: fbUser.email ?? '',
             photoUrl: fbUser.photoURL ?? undefined,
-            homeCity: typeof d.homeCity === 'string' ? d.homeCity : 'Hyderabad',
+            homeCity: typeof userRow.home_city === 'string' ? userRow.home_city : 'Hyderabad',
             preferredStyle:
-              d.preferredStyle === 'Cultural' ||
-              d.preferredStyle === 'Nature' ||
-              d.preferredStyle === 'Relaxed'
-                ? d.preferredStyle
+              userRow.preferred_style === 'Cultural' ||
+              userRow.preferred_style === 'Nature' ||
+              userRow.preferred_style === 'Relaxed'
+                ? userRow.preferred_style
                 : 'Balanced',
             role: adminFlag ? 'admin' : 'user',
             emailVerified: verified,
@@ -513,10 +525,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             preferredStyle: 'Balanced',
             role: 'user',
           });
-          await setDoc(userRef, {
-            ...validProfile,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+          await supabase.from('user_profiles').upsert({
+            owner_id: uid,
+            display_name: validProfile.displayName,
+            home_city: validProfile.homeCity,
+            preferred_style: validProfile.preferredStyle,
+            role: 'user',
           });
           setProfile({
             uid,
@@ -531,122 +545,119 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           });
         }
 
-        // 2. Isolated PII doc (/users/{uid}/private/info)
+        // 2. Isolated PII (user_private_info)
         if (verified && fbUser.email) {
-          const privateRef = doc(db, 'users', uid, 'private', 'info');
-          const privateSnap = await getDoc(privateRef);
           const photo = fbUser.photoURL && fbUser.photoURL.startsWith('https://') ? fbUser.photoURL : '';
           const validPrivate = userPrivateInfoSchema.safeParse({
             ownerId: uid,
             email: fbUser.email,
             photoUrl: photo,
           });
-          if (validPrivate.success && !privateSnap.exists()) {
-            await setDoc(privateRef, {
-              ...validPrivate.data,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+          if (validPrivate.success) {
+            await supabase.from('user_private_info').upsert({
+              owner_id: uid,
+              email: validPrivate.data.email,
+              photo_url: validPrivate.data.photoUrl ?? '',
             });
           }
         }
 
         // 3. Preferences
-        const prefsRef = doc(db, 'users', uid, 'preferences', 'travel');
-        const prefsSnap = await getDoc(prefsRef);
-        if (prefsSnap.exists()) {
-          const p = prefsSnap.data();
+        const { data: prefsRow } = await supabase
+          .from('user_preferences')
+          .select('*')
+          .eq('owner_id', uid)
+          .maybeSingle();
+        if (prefsRow) {
           setPreferences({
-            preferredCategories: Array.isArray(p.preferredCategories)
-              ? (p.preferredCategories as DestinationCategoryId[])
+            preferredCategories: Array.isArray(prefsRow.preferred_categories)
+              ? (prefsRow.preferred_categories as DestinationCategoryId[])
               : [],
-            interests: Array.isArray(p.interests) ? (p.interests as string[]) : [],
-            budgetLevel: p.budgetLevel ?? 'Moderate',
-            preferredDurationDays: typeof p.preferredDurationDays === 'number' ? p.preferredDurationDays : 3,
-            preferredRegion: typeof p.preferredRegion === 'string' ? p.preferredRegion : '',
-            travelStyle: p.travelStyle ?? 'Balanced',
-            personalizationEnabled: typeof p.personalizationEnabled === 'boolean' ? p.personalizationEnabled : true,
+            interests: Array.isArray(prefsRow.interests) ? (prefsRow.interests as string[]) : [],
+            budgetLevel: prefsRow.budget_level ?? 'Moderate',
+            preferredDurationDays:
+              typeof prefsRow.preferred_duration_days === 'number' ? prefsRow.preferred_duration_days : 3,
+            preferredRegion: typeof prefsRow.preferred_region === 'string' ? prefsRow.preferred_region : '',
+            travelStyle: prefsRow.travel_style ?? 'Balanced',
+            personalizationEnabled:
+              typeof prefsRow.personalization_enabled === 'boolean' ? prefsRow.personalization_enabled : true,
           });
         }
 
-        // 4. Favourites (bounded)
-        const favsSnap = await getDocs(
-          query(collection(db, 'users', uid, 'favourites'), where('ownerId', '==', uid), limit(100)),
-        );
-        const cloudFavs: string[] = [];
-        favsSnap.forEach((f) => {
-          const id = f.data().destinationId;
-          if (typeof id === 'string') cloudFavs.push(id);
-        });
-        setFavouriteIds(cloudFavs);
+        // 4. Favourites
+        const { data: favRows } = await supabase
+          .from('favourites')
+          .select('destination_id')
+          .eq('owner_id', uid)
+          .limit(100);
+        if (Array.isArray(favRows)) {
+          setFavouriteIds(favRows.map((r) => String(r.destination_id)).filter(Boolean));
+        }
 
-        // 5. Saved Journeys (bounded)
-        const journeysSnap = await getDocs(
-          query(collection(db, 'users', uid, 'journeys'), where('ownerId', '==', uid), limit(50)),
-        );
-        const cloudJourneys: SavedJourney[] = [];
-        journeysSnap.forEach((jSnap) => {
-          const d = jSnap.data();
-          const created =
-            d.createdAt && typeof d.createdAt.toDate === 'function'
-              ? d.createdAt.toDate().toISOString()
-              : new Date().toISOString();
-          const updated =
-            d.updatedAt && typeof d.updatedAt.toDate === 'function'
-              ? d.updatedAt.toDate().toISOString()
-              : created;
-          cloudJourneys.push({
-            id: jSnap.id,
-            title: String(d.title ?? 'Untitled Journey'),
-            startLocation: d.startLocation,
-            endLocation: d.endLocation,
-            intermediateStops: Array.isArray(d.intermediateStops) ? d.intermediateStops : [],
-            startDate: String(d.startDate ?? ''),
-            daysCount: Number(d.daysCount ?? 1),
-            travellers: Number(d.travellers ?? 1),
-            travelMode: d.travelMode ?? 'CAR',
-            totalBudgetInr: Number(d.totalBudgetInr ?? 0),
-            interests: Array.isArray(d.interests) ? d.interests : [],
-            status: d.status ?? 'Draft',
-            notes: String(d.notes ?? ''),
-            totalDistanceKm: typeof d.totalDistanceKm === 'number' ? d.totalDistanceKm : undefined,
-            totalDurationMinutes: typeof d.totalDurationMinutes === 'number' ? d.totalDurationMinutes : undefined,
-            routeSource: d.routeSource,
-            createdAt: created,
-            updatedAt: updated,
-          });
-        });
-        setJourneys(cloudJourneys);
+        // 5. Saved Journeys
+        const { data: journeyRows } = await supabase
+          .from('journeys')
+          .select('*')
+          .eq('owner_id', uid)
+          .order('updated_at', { ascending: false })
+          .limit(50);
+        if (Array.isArray(journeyRows)) {
+          setJourneys(
+            journeyRows.map((d) => ({
+              id: String(d.id),
+              title: String(d.title ?? 'Untitled Journey'),
+              startLocation: d.start_location,
+              endLocation: d.end_location,
+              intermediateStops: Array.isArray(d.intermediate_stops) ? d.intermediate_stops : [],
+              startDate: String(d.start_date ?? ''),
+              daysCount: Number(d.days_count ?? 1),
+              travellers: Number(d.travellers ?? 1),
+              travelMode: d.travel_mode ?? 'CAR',
+              totalBudgetInr: Number(d.total_budget_inr ?? 0),
+              interests: Array.isArray(d.interests) ? d.interests : [],
+              status: d.status ?? 'Draft',
+              notes: String(d.notes ?? ''),
+              totalDistanceKm: typeof d.total_distance_km === 'number' ? d.total_distance_km : undefined,
+              totalDurationMinutes:
+                typeof d.total_duration_minutes === 'number' ? d.total_duration_minutes : undefined,
+              routeSource: d.route_source ?? undefined,
+              createdAt: String(d.created_at ?? new Date().toISOString()),
+              updatedAt: String(d.updated_at ?? new Date().toISOString()),
+            })),
+          );
+        }
 
-        // 6. Suggestions (admin gets bounded queue; users get their own)
-        const sugQuery = adminFlag
-          ? query(collection(db, 'suggestions'), limit(100))
-          : query(collection(db, 'suggestions'), where('authorId', '==', uid), limit(50));
-        const sugSnap = await getDocs(sugQuery);
-        const cloudSuggestions: DestinationSuggestion[] = [];
-        sugSnap.forEach((s) => {
-          const d = s.data();
-          cloudSuggestions.push({
-            id: s.id,
-            name: String(d.name ?? ''),
-            state: String(d.state ?? ''),
-            district: String(d.district ?? ''),
-            city: String(d.city ?? ''),
-            category: (d.category as DestinationCategoryId) ?? 'attractions',
-            description: String(d.description ?? ''),
-            submittedBy: String(d.authorId ?? uid),
-            sourceNote: String(d.sourceNote ?? ''),
-            status: d.status ?? 'pending',
-            createdAt:
-              d.createdAt && typeof d.createdAt.toDate === 'function'
-                ? d.createdAt.toDate().toISOString()
-                : new Date().toISOString(),
-          });
-        });
-        setSuggestions(cloudSuggestions);
+        // 6. Suggestions
+        const sugReq = adminFlag
+          ? supabase.from('suggestions').select('*').order('created_at', { ascending: false }).limit(100)
+          : supabase
+              .from('suggestions')
+              .select('*')
+              .eq('author_id', uid)
+              .order('created_at', { ascending: false })
+              .limit(50);
+        const { data: sugRows } = await sugReq;
+        if (Array.isArray(sugRows)) {
+          setSuggestions(
+            sugRows.map((d) => ({
+              id: String(d.id),
+              name: String(d.name ?? ''),
+              state: String(d.state ?? ''),
+              district: String(d.district ?? ''),
+              city: String(d.city ?? ''),
+              category: (d.category as DestinationCategoryId) ?? 'attractions',
+              description: String(d.description ?? ''),
+              submittedBy: String(d.author_id ?? uid),
+              sourceNote: String(d.source_note ?? ''),
+              status: d.status ?? 'pending',
+              createdAt: String(d.created_at ?? new Date().toISOString()),
+            })),
+          );
+        }
 
         setSyncStatus('cloud');
       } catch (err) {
-        console.error('Failed to hydrate Firestore user session:', err);
+        console.error('Failed to hydrate Supabase user session:', err);
         setAuthError('Signed in, but could not sync all cloud records. Check connection and try again.');
         setSyncStatus('local');
       } finally {
@@ -818,7 +829,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const persistAdminOverride = useCallback(
     async (dest: Destination) => {
-      if (!user || !isAdmin || !user.emailVerified) return;
+      if (!supabase || !user || !isAdmin || !user.emailVerified) return;
       const safeId = sanitizeFirestoreId(dest.id);
       const valid = destinationOverrideSchema.safeParse({
         id: safeId,
@@ -859,20 +870,38 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setAuthError(valid.error.issues[0]?.message ?? 'Destination validation failed.');
         return;
       }
-      try {
-        const cleanData = Object.fromEntries(
-          Object.entries(valid.data).filter(([, value]) => value !== undefined),
-        );
-        await setDoc(
-          doc(db, 'destinations', safeId),
-          {
-            ...cleanData,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true },
-        );
-      } catch (err) {
-        setAuthError(reportFirestoreError(err, OperationType.WRITE, `destinations/${safeId}`));
+      const d = valid.data;
+      const { error } = await supabase.from('destinations').upsert({
+        id: safeId,
+        name: d.name,
+        country: d.country,
+        state: d.state,
+        district: d.district ?? '',
+        city: d.city,
+        region: d.region ?? '',
+        category: d.category,
+        type: d.type ?? '',
+        short_description: d.shortDescription,
+        description: d.description ?? '',
+        latitude: d.latitude ?? 0,
+        longitude: d.longitude ?? 0,
+        place_id: d.placeId ?? '',
+        best_season: d.bestSeason ?? '',
+        ideal_duration: d.idealDuration ?? '',
+        opening_note: d.openingNote ?? '',
+        entry_fee_note: d.entryFeeNote ?? '',
+        official_source_label: d.officialSourceLabel ?? '',
+        image_url: d.imageUrl ?? '',
+        gallery_urls: d.galleryUrls ?? [],
+        travel_tips: d.travelTips ?? [],
+        is_featured: d.isFeatured,
+        status: d.status ?? 'published',
+        translations: d.translations ?? {},
+        created_by: user.uid,
+        updated_by: user.uid,
+      });
+      if (error) {
+        setAuthError(reportSupabaseError(error, OperationType.WRITE, `destinations/${safeId}`));
       }
     },
     [user, isAdmin],
@@ -894,11 +923,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     if (!isAdmin) return;
     setDestinations((prev) => prev.filter((d) => d.id !== id));
     setFavouriteIds((prev) => prev.filter((fid) => fid !== id));
-    if (user?.emailVerified) {
+    if (supabase && user?.emailVerified) {
       const safeId = sanitizeFirestoreId(id);
-      void deleteDoc(doc(db, 'destinations', safeId)).catch(() => {
-        // Seed-only items may not have a Firestore override doc yet
-      });
+      void supabase.from('destinations').delete().eq('id', safeId);
     }
   };
 
@@ -925,20 +952,27 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       exists ? prev.filter((fid) => fid !== id) : [...prev, id],
     );
 
-    if (user && user.emailVerified) {
-      const ref = doc(db, 'users', user.uid, 'favourites', safeId);
+    if (supabase && user && user.emailVerified) {
       if (exists) {
-        void deleteDoc(ref).catch((err) =>
-          setAuthError(reportFirestoreError(err, OperationType.DELETE, `users/${user.uid}/favourites/${safeId}`)),
-        );
+        void supabase
+          .from('favourites')
+          .delete()
+          .eq('owner_id', user.uid)
+          .eq('destination_id', safeId)
+          .then(({ error }) => {
+            if (error) {
+              setAuthError(reportSupabaseError(error, OperationType.DELETE, `favourites/${safeId}`));
+            }
+          });
       } else {
-        void setDoc(ref, {
-          ownerId: user.uid,
-          destinationId: safeId,
-          createdAt: serverTimestamp(),
-        }).catch((err) =>
-          setAuthError(reportFirestoreError(err, OperationType.CREATE, `users/${user.uid}/favourites/${safeId}`)),
-        );
+        void supabase
+          .from('favourites')
+          .upsert({ owner_id: user.uid, destination_id: safeId })
+          .then(({ error }) => {
+            if (error) {
+              setAuthError(reportSupabaseError(error, OperationType.CREATE, `favourites/${safeId}`));
+            }
+          });
       }
     }
   };
@@ -997,39 +1031,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         : [normalized, ...prev],
     );
 
-    if (user && user.emailVerified) {
-      const ref = doc(db, 'users', user.uid, 'journeys', safeId);
-      const payload = serializeJourneyForFirestore(user.uid, normalized);
-      if (exists) {
-        void updateDoc(ref, {
-          ...payload,
-          updatedAt: serverTimestamp(),
-        }).catch(async (err) => {
-          const code = (err as { code?: string })?.code ?? '';
-          if (code === 'not-found') {
-            try {
-              await setDoc(ref, {
-                ...payload,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-              });
-              return;
-            } catch (createErr) {
-              setAuthError(reportFirestoreError(createErr, OperationType.CREATE, `users/${user.uid}/journeys/${safeId}`));
-              return;
-            }
+    if (supabase && user && user.emailVerified) {
+      const row = serializeJourneyRow(user.uid, normalized);
+      void supabase
+        .from('journeys')
+        .upsert(row)
+        .then(({ error }) => {
+          if (error) {
+            setAuthError(reportSupabaseError(error, OperationType.WRITE, `journeys/${safeId}`));
           }
-          setAuthError(reportFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/journeys/${safeId}`));
         });
-      } else {
-        void setDoc(ref, {
-          ...payload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }).catch((err) =>
-          setAuthError(reportFirestoreError(err, OperationType.CREATE, `users/${user.uid}/journeys/${safeId}`)),
-        );
-      }
     }
   };
 
@@ -1057,11 +1068,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const deleteJourney = (journeyId: string) => {
     setJourneys((prev) => prev.filter((j) => j.id !== journeyId));
-    if (user && user.emailVerified) {
+    if (supabase && user && user.emailVerified) {
       const safeId = sanitizeFirestoreId(journeyId);
-      void deleteDoc(doc(db, 'users', user.uid, 'journeys', safeId)).catch((err) =>
-        setAuthError(reportFirestoreError(err, OperationType.DELETE, `users/${user.uid}/journeys/${safeId}`)),
-      );
+      void supabase
+        .from('journeys')
+        .delete()
+        .eq('id', safeId)
+        .eq('owner_id', user.uid)
+        .then(({ error }) => {
+          if (error) {
+            setAuthError(reportSupabaseError(error, OperationType.DELETE, `journeys/${safeId}`));
+          }
+        });
     }
   };
 
@@ -1075,7 +1093,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     };
     setSuggestions((prev) => [item, ...prev]);
 
-    if (user && user.emailVerified) {
+    if (supabase && user && user.emailVerified) {
       const valid = suggestionWriteSchema.safeParse({
         authorId: user.uid,
         name: clampStr(input.name, 120),
@@ -1088,13 +1106,25 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         status: 'pending',
       });
       if (valid.success) {
-        void setDoc(doc(db, 'suggestions', id), {
-          ...valid.data,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }).catch((err) =>
-          setAuthError(reportFirestoreError(err, OperationType.CREATE, `suggestions/${id}`)),
-        );
+        void supabase
+          .from('suggestions')
+          .insert({
+            id,
+            author_id: user.uid,
+            name: valid.data.name,
+            state: valid.data.state,
+            district: valid.data.district,
+            city: valid.data.city,
+            category: valid.data.category,
+            description: valid.data.description,
+            source_note: valid.data.sourceNote,
+            status: 'pending',
+          })
+          .then(({ error }) => {
+            if (error) {
+              setAuthError(reportSupabaseError(error, OperationType.CREATE, `suggestions/${id}`));
+            }
+          });
       }
     }
   };
@@ -1142,14 +1172,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setSuggestions((prev) =>
       prev.map((s) => (s.id === suggestionId ? { ...s, status: 'approved' } : s)),
     );
-    if (user?.emailVerified) {
+    if (supabase && user?.emailVerified) {
       void persistAdminOverride(newDest);
-      void updateDoc(doc(db, 'suggestions', sanitizeFirestoreId(suggestionId)), {
-        status: 'approved',
-        updatedAt: serverTimestamp(),
-      }).catch((err) =>
-        setAuthError(reportFirestoreError(err, OperationType.UPDATE, `suggestions/${suggestionId}`)),
-      );
+      void supabase
+        .from('suggestions')
+        .update({ status: 'approved' })
+        .eq('id', sanitizeFirestoreId(suggestionId))
+        .then(({ error }) => {
+          if (error) {
+            setAuthError(reportSupabaseError(error, OperationType.UPDATE, `suggestions/${suggestionId}`));
+          }
+        });
     }
   };
 
@@ -1158,13 +1191,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setSuggestions((prev) =>
       prev.map((s) => (s.id === suggestionId ? { ...s, status: 'rejected' } : s)),
     );
-    if (user?.emailVerified) {
-      void updateDoc(doc(db, 'suggestions', sanitizeFirestoreId(suggestionId)), {
-        status: 'rejected',
-        updatedAt: serverTimestamp(),
-      }).catch((err) =>
-        setAuthError(reportFirestoreError(err, OperationType.UPDATE, `suggestions/${suggestionId}`)),
-      );
+    if (supabase && user?.emailVerified) {
+      void supabase
+        .from('suggestions')
+        .update({ status: 'rejected' })
+        .eq('id', sanitizeFirestoreId(suggestionId))
+        .then(({ error }) => {
+          if (error) {
+            setAuthError(reportSupabaseError(error, OperationType.UPDATE, `suggestions/${suggestionId}`));
+          }
+        });
     }
   };
 
@@ -1177,16 +1213,20 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     };
     setProfile(merged);
 
-    if (user && user.emailVerified) {
-      const ref = doc(db, 'users', user.uid);
-      void updateDoc(ref, {
-        displayName: clampStr(merged.name || 'TravelMate User', LIMITS.displayNameMax),
-        homeCity: clampStr(merged.homeCity, LIMITS.cityMax),
-        preferredStyle: merged.preferredStyle,
-        updatedAt: serverTimestamp(),
-      }).catch((err) =>
-        setAuthError(reportFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`)),
-      );
+    if (supabase && user && user.emailVerified) {
+      void supabase
+        .from('user_profiles')
+        .update({
+          display_name: clampStr(merged.name || 'TravelMate User', LIMITS.displayNameMax),
+          home_city: clampStr(merged.homeCity, LIMITS.cityMax),
+          preferred_style: merged.preferredStyle,
+        })
+        .eq('owner_id', user.uid)
+        .then(({ error }) => {
+          if (error) {
+            setAuthError(reportSupabaseError(error, OperationType.UPDATE, `user_profiles/${user.uid}`));
+          }
+        });
     }
   };
 
@@ -1197,7 +1237,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     };
     setPreferences(merged);
 
-    if (user && user.emailVerified) {
+    if (supabase && user && user.emailVerified) {
       const valid = userPreferencesWriteSchema.safeParse({
         ownerId: user.uid,
         preferredCategories: merged.preferredCategories.slice(0, LIMITS.maxCategories),
@@ -1209,13 +1249,23 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         personalizationEnabled: Boolean(merged.personalizationEnabled),
       });
       if (valid.success) {
-        void setDoc(
-          doc(db, 'users', user.uid, 'preferences', 'travel'),
-          { ...valid.data, updatedAt: serverTimestamp() },
-          { merge: true },
-        ).catch((err) =>
-          setAuthError(reportFirestoreError(err, OperationType.WRITE, `users/${user.uid}/preferences/travel`)),
-        );
+        void supabase
+          .from('user_preferences')
+          .upsert({
+            owner_id: user.uid,
+            preferred_categories: valid.data.preferredCategories,
+            interests: valid.data.interests,
+            budget_level: valid.data.budgetLevel,
+            preferred_duration_days: valid.data.preferredDurationDays,
+            preferred_region: valid.data.preferredRegion,
+            travel_style: valid.data.travelStyle,
+            personalization_enabled: valid.data.personalizationEnabled,
+          })
+          .then(({ error }) => {
+            if (error) {
+              setAuthError(reportSupabaseError(error, OperationType.WRITE, `user_preferences/${user.uid}`));
+            }
+          });
       }
     }
   };

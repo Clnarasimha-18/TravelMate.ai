@@ -1,16 +1,4 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
-import { db, OperationType, reportFirestoreError } from '../../lib/firebase';
+import { OperationType, reportSupabaseError, supabase } from '../../lib/supabase';
 import {
   attractionWriteSchema,
   clampStr,
@@ -21,104 +9,101 @@ import {
 import type { Attraction, DestinationCategoryId, ImageBackupRecord, LocalizedPlaceText } from '../../types/domain';
 import { sortAttractionsByOrder } from './attractionsLogic';
 
-function tsToIso(val: unknown): string | undefined {
-  if (val && typeof val === 'object' && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
-    return (val as { toDate: () => Date }).toDate().toISOString();
-  }
-  if (typeof val === 'string') return val;
-  return undefined;
-}
-
-function mapDocToAttraction(id: string, data: Record<string, unknown>): Attraction {
+function mapRowToAttraction(data: Record<string, unknown>): Attraction {
   return {
-    id,
-    parentDestinationId: String(data.parentDestinationId ?? ''),
+    id: String(data.id ?? ''),
+    parentDestinationId: String(data.parent_destination_id ?? ''),
     name: String(data.name ?? ''),
     category: (typeof data.category === 'string' ? data.category : 'attractions') as DestinationCategoryId,
-    shortDescription: String(data.shortDescription ?? ''),
+    shortDescription: String(data.short_description ?? ''),
     description: String(data.description ?? ''),
     country: String(data.country ?? 'India'),
     state: String(data.state ?? ''),
-    district: typeof data.district === 'string' ? data.district : undefined,
+    district: typeof data.district === 'string' && data.district ? data.district : undefined,
     city: String(data.city ?? ''),
-    locationName: String(data.locationName ?? ''),
+    locationName: String(data.location_name ?? ''),
     latitude: typeof data.latitude === 'number' ? data.latitude : 0,
     longitude: typeof data.longitude === 'number' ? data.longitude : 0,
-    placeId: typeof data.placeId === 'string' ? data.placeId : undefined,
-    imageUrl: typeof data.imageUrl === 'string' && data.imageUrl.length > 0 ? data.imageUrl : undefined,
-    galleryUrls: Array.isArray(data.galleryUrls) ? data.galleryUrls.filter((u): u is string => typeof u === 'string') : [],
-    bestVisitingTime: typeof data.bestVisitingTime === 'string' ? data.bestVisitingTime : undefined,
-    entryFeeNote: typeof data.entryFeeNote === 'string' ? data.entryFeeNote : undefined,
-    visitingNote: typeof data.visitingNote === 'string' ? data.visitingNote : undefined,
-    displayOrder: typeof data.displayOrder === 'number' ? data.displayOrder : 0,
+    placeId: typeof data.place_id === 'string' && data.place_id ? data.place_id : undefined,
+    imageUrl: typeof data.image_url === 'string' && data.image_url.length > 0 ? data.image_url : undefined,
+    galleryUrls: Array.isArray(data.gallery_urls)
+      ? data.gallery_urls.filter((u): u is string => typeof u === 'string')
+      : [],
+    bestVisitingTime:
+      typeof data.best_visiting_time === 'string' && data.best_visiting_time
+        ? data.best_visiting_time
+        : undefined,
+    entryFeeNote:
+      typeof data.entry_fee_note === 'string' && data.entry_fee_note ? data.entry_fee_note : undefined,
+    visitingNote:
+      typeof data.visiting_note === 'string' && data.visiting_note ? data.visiting_note : undefined,
+    displayOrder: typeof data.display_order === 'number' ? data.display_order : 0,
     status: data.status === 'draft' ? 'draft' : 'published',
     translations:
       data.translations && typeof data.translations === 'object'
         ? (data.translations as Record<string, LocalizedPlaceText>)
         : undefined,
-    createdAt: tsToIso(data.createdAt),
-    updatedAt: tsToIso(data.updatedAt),
-    createdBy: typeof data.createdBy === 'string' ? data.createdBy : undefined,
-    updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+    createdAt: typeof data.created_at === 'string' ? data.created_at : undefined,
+    updatedAt: typeof data.updated_at === 'string' ? data.updated_at : undefined,
+    createdBy: typeof data.created_by === 'string' && data.created_by ? data.created_by : undefined,
+    updatedBy: typeof data.updated_by === 'string' && data.updated_by ? data.updated_by : undefined,
   };
 }
 
-function mapDocToBackup(id: string, data: Record<string, unknown>): ImageBackupRecord {
+function mapRowToBackup(data: Record<string, unknown>): ImageBackupRecord {
   return {
-    id,
-    entityType: data.entityType === 'attraction' ? 'attraction' : 'destination',
-    entityId: String(data.entityId ?? ''),
-    entityName: String(data.entityName ?? ''),
-    originalUrl: String(data.originalUrl ?? ''),
-    backupUrl: String(data.backupUrl ?? ''),
+    id: String(data.id ?? ''),
+    entityType: data.entity_type === 'attraction' ? 'attraction' : 'destination',
+    entityId: String(data.entity_id ?? ''),
+    entityName: String(data.entity_name ?? ''),
+    originalUrl: String(data.original_url ?? ''),
+    backupUrl: String(data.backup_url ?? ''),
     attribution: String(data.attribution ?? ''),
     license: String(data.license ?? ''),
     backupStatus:
-      data.backupStatus === 'backed_up' ||
-      data.backupStatus === 'pending' ||
-      data.backupStatus === 'external' ||
-      data.backupStatus === 'missing' ||
-      data.backupStatus === 'broken'
-        ? data.backupStatus
+      data.backup_status === 'backed_up' ||
+      data.backup_status === 'pending' ||
+      data.backup_status === 'external' ||
+      data.backup_status === 'missing' ||
+      data.backup_status === 'broken'
+        ? data.backup_status
         : 'pending',
     notes: String(data.notes ?? ''),
-    updatedBy: String(data.updatedBy ?? ''),
-    updatedAt: tsToIso(data.updatedAt) ?? new Date().toISOString(),
+    updatedBy: String(data.updated_by ?? ''),
+    updatedAt: typeof data.updated_at === 'string' ? data.updated_at : new Date().toISOString(),
   };
 }
 
 export async function fetchPublishedAttractionsForDestination(
   parentDestinationId: string,
 ): Promise<Attraction[]> {
+  if (!supabase) return [];
   const safeParentId = sanitizeFirestoreId(parentDestinationId);
-  const q = query(
-    collection(db, 'attractions'),
-    where('parentDestinationId', '==', safeParentId),
-    where('status', '==', 'published'),
-    limit(100),
-  );
-  const snap = await getDocs(q);
-  const items: Attraction[] = [];
-  snap.forEach((docSnap) => {
-    items.push(mapDocToAttraction(docSnap.id, docSnap.data()));
-  });
-  return sortAttractionsByOrder(items);
+  const { data, error } = await supabase
+    .from('attractions')
+    .select('*')
+    .eq('parent_destination_id', safeParentId)
+    .eq('status', 'published')
+    .limit(100);
+  if (error || !data) {
+    if (error) reportSupabaseError(error, OperationType.LIST, 'attractions');
+    return [];
+  }
+  return sortAttractionsByOrder((data as Record<string, unknown>[]).map(mapRowToAttraction));
 }
 
 export async function fetchAllAttractionsAdmin(parentDestinationId?: string): Promise<Attraction[]> {
-  const q = parentDestinationId
-    ? query(
-        collection(db, 'attractions'),
-        where('parentDestinationId', '==', sanitizeFirestoreId(parentDestinationId)),
-        limit(100),
-      )
-    : query(collection(db, 'attractions'), limit(100));
-  const snap = await getDocs(q);
-  const items: Attraction[] = [];
-  snap.forEach((docSnap) => {
-    items.push(mapDocToAttraction(docSnap.id, docSnap.data()));
-  });
-  return sortAttractionsByOrder(items);
+  if (!supabase) return [];
+  let req = supabase.from('attractions').select('*').limit(100);
+  if (parentDestinationId) {
+    req = req.eq('parent_destination_id', sanitizeFirestoreId(parentDestinationId));
+  }
+  const { data, error } = await req;
+  if (error || !data) {
+    if (error) reportSupabaseError(error, OperationType.LIST, 'attractions');
+    return [];
+  }
+  return sortAttractionsByOrder((data as Record<string, unknown>[]).map(mapRowToAttraction));
 }
 
 export async function saveAttractionAdmin(
@@ -126,6 +111,7 @@ export async function saveAttractionAdmin(
   adminUid: string,
   isNew: boolean,
 ): Promise<{ ok: boolean; error?: string; saved?: Attraction }> {
+  if (!supabase) return { ok: false, error: 'Supabase is not configured.' };
   const safeId = sanitizeFirestoreId(attraction.id);
   const safeParentId = sanitizeFirestoreId(attraction.parentDestinationId);
 
@@ -162,62 +148,84 @@ export async function saveAttractionAdmin(
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid attraction fields.' };
   }
 
-  try {
-    const ref = doc(db, 'attractions', safeId);
-    const dataToWrite: Record<string, unknown> = {
-      ...parsed.data,
-      updatedAt: serverTimestamp(),
-    };
-    if (isNew) {
-      dataToWrite.createdBy = adminUid;
-      dataToWrite.createdAt = serverTimestamp();
-    }
-    await setDoc(ref, dataToWrite, { merge: !isNew });
-    return {
-      ok: true,
-      saved: {
-        ...attraction,
-        id: safeId,
-        parentDestinationId: safeParentId,
-        updatedBy: adminUid,
-        updatedAt: new Date().toISOString(),
-        ...(isNew ? { createdBy: adminUid, createdAt: new Date().toISOString() } : {}),
-      },
-    };
-  } catch (err) {
-    return { ok: false, error: reportFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, `attractions/${safeId}`) };
+  const d = parsed.data;
+  const row: Record<string, unknown> = {
+    id: safeId,
+    parent_destination_id: safeParentId,
+    name: d.name,
+    category: d.category,
+    short_description: d.shortDescription,
+    description: d.description,
+    country: d.country,
+    state: d.state,
+    district: d.district ?? '',
+    city: d.city,
+    location_name: d.locationName,
+    latitude: d.latitude,
+    longitude: d.longitude,
+    place_id: d.placeId ?? '',
+    image_url: d.imageUrl ?? '',
+    gallery_urls: d.galleryUrls,
+    best_visiting_time: d.bestVisitingTime ?? '',
+    entry_fee_note: d.entryFeeNote ?? '',
+    visiting_note: d.visitingNote ?? '',
+    display_order: d.displayOrder,
+    status: d.status,
+    translations: d.translations ?? {},
+    updated_by: adminUid,
+  };
+  if (isNew) {
+    row.created_by = adminUid;
   }
+
+  const { error } = await supabase.from('attractions').upsert(row);
+  if (error) {
+    return {
+      ok: false,
+      error: reportSupabaseError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `attractions/${safeId}`),
+    };
+  }
+  return {
+    ok: true,
+    saved: {
+      ...attraction,
+      id: safeId,
+      parentDestinationId: safeParentId,
+      updatedBy: adminUid,
+      updatedAt: new Date().toISOString(),
+      ...(isNew ? { createdBy: adminUid, createdAt: new Date().toISOString() } : {}),
+    },
+  };
 }
 
 export async function deleteAttractionAdmin(attractionId: string): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase is not configured.' };
   const safeId = sanitizeFirestoreId(attractionId);
-  try {
-    await deleteDoc(doc(db, 'attractions', safeId));
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: reportFirestoreError(err, OperationType.DELETE, `attractions/${safeId}`) };
+  const { error } = await supabase.from('attractions').delete().eq('id', safeId);
+  if (error) {
+    return { ok: false, error: reportSupabaseError(error, OperationType.DELETE, `attractions/${safeId}`) };
   }
+  return { ok: true };
 }
 
 export async function persistAttractionOrdersAdmin(
   ordered: Attraction[],
   adminUid: string,
 ): Promise<{ ok: boolean; error?: string }> {
-  if (ordered.length === 0) return { ok: true };
+  if (!supabase || ordered.length === 0) return { ok: true };
   try {
-    const batch = writeBatch(db);
-    ordered.forEach((item, idx) => {
-      const ref = doc(db, 'attractions', sanitizeFirestoreId(item.id));
-      batch.update(ref, {
-        displayOrder: idx,
-        updatedBy: adminUid,
-        updatedAt: serverTimestamp(),
-      });
-    });
-    await batch.commit();
+    await Promise.all(
+      ordered.map(async (item, idx) => {
+        const { error } = await supabase!
+          .from('attractions')
+          .update({ display_order: idx, updated_by: adminUid })
+          .eq('id', sanitizeFirestoreId(item.id));
+        if (error) throw error;
+      }),
+    );
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: reportFirestoreError(err, OperationType.UPDATE, 'attractions/batch-reorder') };
+    return { ok: false, error: reportSupabaseError(err, OperationType.UPDATE, 'attractions/batch-reorder') };
   }
 }
 
@@ -226,43 +234,36 @@ export async function cascadeDeleteOrDetachAttractions(
   mode: 'cascade' | 'detach',
   adminUid: string,
 ): Promise<{ ok: boolean; error?: string }> {
-  if (ids.length === 0) return { ok: true };
-  try {
-    const batch = writeBatch(db);
-    for (const id of ids) {
-      const ref = doc(db, 'attractions', sanitizeFirestoreId(id));
-      if (mode === 'cascade') {
-        batch.delete(ref);
-      } else {
-        batch.update(ref, {
-          parentDestinationId: 'unassigned',
-          status: 'draft',
-          updatedBy: adminUid,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
-    await batch.commit();
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: reportFirestoreError(err, OperationType.WRITE, 'attractions/delete-parent-cleanup') };
+  if (!supabase || ids.length === 0) return { ok: true };
+  const safeIds = ids.map((id) => sanitizeFirestoreId(id));
+  const { error } =
+    mode === 'cascade'
+      ? await supabase.from('attractions').delete().in('id', safeIds)
+      : await supabase
+          .from('attractions')
+          .update({ parent_destination_id: 'unassigned', status: 'draft', updated_by: adminUid })
+          .in('id', safeIds);
+  if (error) {
+    return { ok: false, error: reportSupabaseError(error, OperationType.WRITE, 'attractions/delete-parent-cleanup') };
   }
+  return { ok: true };
 }
 
 export async function fetchImageBackupsAdmin(): Promise<ImageBackupRecord[]> {
-  const q = query(collection(db, 'imageBackups'), limit(100));
-  const snap = await getDocs(q);
-  const items: ImageBackupRecord[] = [];
-  snap.forEach((docSnap) => {
-    items.push(mapDocToBackup(docSnap.id, docSnap.data()));
-  });
-  return items;
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('image_backups').select('*').limit(100);
+  if (error || !data) {
+    if (error) reportSupabaseError(error, OperationType.LIST, 'image_backups');
+    return [];
+  }
+  return (data as Record<string, unknown>[]).map(mapRowToBackup);
 }
 
 export async function saveImageBackupAdmin(
   record: Omit<ImageBackupRecord, 'updatedAt'>,
   adminUid: string,
 ): Promise<{ ok: boolean; error?: string; saved?: ImageBackupRecord }> {
+  if (!supabase) return { ok: false, error: 'Supabase is not configured.' };
   const safeId = sanitizeFirestoreId(record.id);
   const parsed = imageBackupWriteSchema.safeParse({
     id: safeId,
@@ -282,19 +283,28 @@ export async function saveImageBackupAdmin(
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid backup record.' };
   }
 
-  try {
-    await setDoc(doc(db, 'imageBackups', safeId), {
-      ...parsed.data,
-      updatedAt: serverTimestamp(),
-    });
-    return {
-      ok: true,
-      saved: {
-        ...parsed.data,
-        updatedAt: new Date().toISOString(),
-      },
-    };
-  } catch (err) {
-    return { ok: false, error: reportFirestoreError(err, OperationType.WRITE, `imageBackups/${safeId}`) };
+  const d = parsed.data;
+  const { error } = await supabase.from('image_backups').upsert({
+    id: safeId,
+    entity_type: d.entityType,
+    entity_id: d.entityId,
+    entity_name: d.entityName,
+    original_url: d.originalUrl,
+    backup_url: d.backupUrl,
+    attribution: d.attribution,
+    license: d.license,
+    backup_status: d.backupStatus,
+    notes: d.notes,
+    updated_by: adminUid,
+  });
+  if (error) {
+    return { ok: false, error: reportSupabaseError(error, OperationType.WRITE, `image_backups/${safeId}`) };
   }
+  return {
+    ok: true,
+    saved: {
+      ...d,
+      updatedAt: new Date().toISOString(),
+    },
+  };
 }

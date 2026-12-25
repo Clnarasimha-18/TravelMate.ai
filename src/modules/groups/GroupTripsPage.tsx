@@ -12,20 +12,6 @@ import {
   Users,
   Vote,
 } from 'lucide-react';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
 import type {
   ExpenseCategory,
   ExpenseSplitMode,
@@ -33,7 +19,7 @@ import type {
   GroupTrip,
   GroupTripMember,
 } from '../../types/domain';
-import { db, OperationType, reportFirestoreError } from '../../lib/firebase';
+import { OperationType, reportSupabaseError, supabase } from '../../lib/supabase';
 import {
   clampStr,
   FIRESTORE_ID_REGEX,
@@ -110,23 +96,28 @@ export function GroupTripsPage() {
   }, []);
 
   const loadJoinedTrips = useCallback(async () => {
-    if (!user) return;
+    if (!user || !supabase) {
+      setLoadingTrips(false);
+      return;
+    }
     setLoadingTrips(true);
     try {
-      const q = query(collection(db, 'users', user.uid, 'joinedTrips'), limit(40));
-      const snap = await getDocs(q);
-      const rows: JoinedTripRow[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          tripId: String(data.tripId ?? d.id),
-          tripTitle: String(data.tripTitle ?? 'Group Trip'),
-          role: data.role === 'organizer' ? 'organizer' : 'participant',
-        };
-      });
+      const { data, error: fetchErr } = await supabase
+        .from('joined_trips')
+        .select('*')
+        .eq('owner_id', user.uid)
+        .order('joined_at', { ascending: false })
+        .limit(40);
+      if (fetchErr) throw fetchErr;
+      const rows: JoinedTripRow[] = (data ?? []).map((row) => ({
+        tripId: String(row.trip_id ?? ''),
+        tripTitle: String(row.trip_title ?? 'Group Trip'),
+        role: row.role === 'organizer' ? 'organizer' : 'participant',
+      }));
       setTripPointers(rows);
       setSelectedTripId((cur) => cur ?? rows[0]?.tripId ?? null);
     } catch (err) {
-      setError(reportFirestoreError(err, OperationType.LIST, `users/${user.uid}/joinedTrips`));
+      setError(reportSupabaseError(err, OperationType.LIST, 'joined_trips'));
     } finally {
       setLoadingTrips(false);
     }
@@ -149,39 +140,43 @@ export function GroupTripsPage() {
     let cancelled = false;
     setInviteCode(null);
     async function loadDetails() {
+      if (!supabase) return;
       try {
-        const snap = await getDoc(doc(db, 'trips', selectedTripId!));
+        const { data: d, error: tripErr } = await supabase
+          .from('trips')
+          .select('*')
+          .eq('id', selectedTripId!)
+          .maybeSingle();
         if (cancelled) return;
-        if (!snap.exists()) {
+        if (tripErr) throw tripErr;
+        if (!d) {
           setActiveTrip(null);
           return;
         }
-        const d = snap.data();
         setActiveTrip({
-          id: snap.id,
-          organizerId: String(d.organizerId ?? ''),
+          id: String(d.id),
+          organizerId: String(d.organizer_id ?? ''),
           title: String(d.title ?? 'Group Trip'),
-          startingLocation: String(d.startingLocation ?? ''),
-          startDate: String(d.startDate ?? ''),
-          endDate: String(d.endDate ?? ''),
+          startingLocation: String(d.starting_location ?? ''),
+          startDate: String(d.start_date ?? ''),
+          endDate: String(d.end_date ?? ''),
           status:
             d.status === 'Upcoming' || d.status === 'Completed' ? d.status : 'Planning',
           currency: String(d.currency ?? 'INR'),
-          createdAt: '',
-          updatedAt: '',
+          createdAt: String(d.created_at ?? ''),
+          updatedAt: String(d.updated_at ?? ''),
         });
 
         // Organizer can look up their active invite code
-        if (user && (d.organizerId === user.uid || isAdmin)) {
-          const invQ = query(
-            collection(db, 'tripInvites'),
-            where('tripId', '==', snap.id),
-            where('organizerId', '==', String(d.organizerId)),
-            limit(1),
-          );
-          const invSnap = await getDocs(invQ).catch(() => null);
-          if (!cancelled && invSnap && !invSnap.empty) {
-            setInviteCode(invSnap.docs[0].id);
+        if (user && (d.organizer_id === user.uid || isAdmin)) {
+          const { data: invRows } = await supabase
+            .from('trip_invites')
+            .select('code')
+            .eq('trip_id', String(d.id))
+            .eq('active', true)
+            .limit(1);
+          if (!cancelled && invRows && invRows.length > 0) {
+            setInviteCode(String(invRows[0].code));
           }
         }
       } catch (err) {
@@ -196,64 +191,95 @@ export function GroupTripsPage() {
     };
   }, [user, selectedTripId, isAdmin]);
 
-  // Live members & expenses subscriptions for the selected trip
+  // Live members & expenses subscriptions via Supabase Realtime
   useEffect(() => {
-    if (!user || !selectedTripId) return;
-    const unsubMembers = onSnapshot(
-      query(collection(db, 'trips', selectedTripId, 'members'), limit(50)),
-      (snap) => {
-        const list: GroupTripMember[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            userId: String(data.userId ?? d.id),
-            displayName: String(data.displayName ?? 'Member'),
-            role: data.role === 'organizer' ? 'organizer' : 'participant',
-            joinedAt: '',
-          };
-        });
-        setMembers(list);
-        setExpParticipants((cur) => (cur.length > 0 ? cur.filter((id) => list.some((m) => m.userId === id)) : list.map((m) => m.userId)));
-        setExpPaidBy((cur) => (cur && list.some((m) => m.userId === cur) ? cur : user.uid));
-      },
-      (err) => setError(reportFirestoreError(err, OperationType.LIST, `trips/${selectedTripId}/members`)),
-    );
+    if (!user || !selectedTripId || !supabase) return;
+    const client = supabase;
+    let cancelled = false;
 
-    const unsubExpenses = onSnapshot(
-      query(collection(db, 'trips', selectedTripId, 'expenses'), limit(100)),
-      (snap) => {
-        const list: GroupExpense[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            tripId: String(data.tripId ?? selectedTripId),
-            title: String(data.title ?? ''),
-            amount: Number(data.amount ?? 0),
-            currency: String(data.currency ?? 'INR'),
-            category: (data.category as ExpenseCategory) ?? 'Other',
-            date: String(data.date ?? ''),
-            paidByUserId: String(data.paidByUserId ?? ''),
-            createdBy: typeof data.createdBy === 'string' ? data.createdBy : undefined,
-            splitMode:
-              data.splitMode === 'custom' || data.splitMode === 'percentage'
-                ? data.splitMode
-                : 'equal',
-            participantIds: Array.isArray(data.participantIds) ? data.participantIds.map(String) : [],
-            customShares:
-              data.customShares && typeof data.customShares === 'object'
-                ? (data.customShares as Record<string, number>)
-                : undefined,
-            notes: typeof data.notes === 'string' ? data.notes : undefined,
-            createdAt: '',
-          };
-        });
-        setExpenses(list);
-      },
-      (err) => setError(reportFirestoreError(err, OperationType.LIST, `trips/${selectedTripId}/expenses`)),
-    );
+    const refreshMembers = async () => {
+      const { data, error: memErr } = await client
+        .from('trip_members')
+        .select('*')
+        .eq('trip_id', selectedTripId)
+        .limit(50);
+      if (cancelled) return;
+      if (memErr) {
+        setError(reportSupabaseError(memErr, OperationType.LIST, `trip_members/${selectedTripId}`));
+        return;
+      }
+      const list: GroupTripMember[] = (data ?? []).map((row) => ({
+        userId: String(row.user_id ?? ''),
+        displayName: String(row.display_name ?? 'Member'),
+        role: row.role === 'organizer' ? 'organizer' : 'participant',
+        joinedAt: String(row.joined_at ?? ''),
+      }));
+      setMembers(list);
+      setExpParticipants((cur) =>
+        cur.length > 0
+          ? cur.filter((id) => list.some((m) => m.userId === id))
+          : list.map((m) => m.userId),
+      );
+      setExpPaidBy((cur) => (cur && list.some((m) => m.userId === cur) ? cur : user.uid));
+    };
+
+    const refreshExpenses = async () => {
+      const { data, error: expErr } = await client
+        .from('trip_expenses')
+        .select('*')
+        .eq('trip_id', selectedTripId)
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (cancelled) return;
+      if (expErr) {
+        setError(reportSupabaseError(expErr, OperationType.LIST, `trip_expenses/${selectedTripId}`));
+        return;
+      }
+      const list: GroupExpense[] = (data ?? []).map((row) => ({
+        id: String(row.id),
+        tripId: String(row.trip_id ?? selectedTripId),
+        title: String(row.title ?? ''),
+        amount: Number(row.amount ?? 0),
+        currency: String(row.currency ?? 'INR'),
+        category: (row.category as ExpenseCategory) ?? 'Other',
+        date: String(row.expense_date ?? ''),
+        paidByUserId: String(row.paid_by_user_id ?? ''),
+        createdBy: typeof row.created_by === 'string' ? row.created_by : undefined,
+        splitMode:
+          row.split_mode === 'custom' || row.split_mode === 'percentage'
+            ? row.split_mode
+            : 'equal',
+        participantIds: Array.isArray(row.participant_ids) ? row.participant_ids.map(String) : [],
+        customShares:
+          row.custom_shares && typeof row.custom_shares === 'object'
+            ? (row.custom_shares as Record<string, number>)
+            : undefined,
+        notes: typeof row.notes === 'string' ? row.notes : undefined,
+        createdAt: String(row.created_at ?? ''),
+      }));
+      setExpenses(list);
+    };
+
+    void refreshMembers();
+    void refreshExpenses();
+
+    const channel = client
+      .channel(`group-trip-${selectedTripId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trip_members', filter: `trip_id=eq.${selectedTripId}` },
+        () => void refreshMembers(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trip_expenses', filter: `trip_id=eq.${selectedTripId}` },
+        () => void refreshExpenses(),
+      )
+      .subscribe();
 
     return () => {
-      unsubMembers();
-      unsubExpenses();
+      cancelled = true;
+      void client.removeChannel(channel);
     };
   }, [user, selectedTripId]);
 
@@ -313,29 +339,49 @@ export function GroupTripsPage() {
       return;
     }
 
+    if (!supabase) {
+      setError(td('Supabase is not configured.'));
+      return;
+    }
     setBusy(true);
     try {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'trips', tripId), {
-        ...validTrip.data,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      const { error: tripErr } = await supabase.from('trips').insert({
+        id: tripId,
+        organizer_id: user.uid,
+        title: cleanTitle,
+        starting_location: validTrip.data.startingLocation,
+        start_date: validTrip.data.startDate,
+        end_date: validTrip.data.endDate,
+        status: 'Planning',
+        currency: 'INR',
       });
-      batch.set(doc(db, 'trips', tripId, 'members', user.uid), {
-        userId: user.uid,
-        displayName,
+      if (tripErr) throw tripErr;
+
+      const { error: memErr } = await supabase.from('trip_members').insert({
+        trip_id: tripId,
+        user_id: user.uid,
+        display_name: displayName,
         role: 'organizer',
-        joinedAt: serverTimestamp(),
+        invite_code: '',
       });
-      batch.set(doc(db, 'users', user.uid, 'joinedTrips', tripId), {
-        ...validPointer.data,
-        joinedAt: serverTimestamp(),
+      if (memErr) throw memErr;
+
+      const { error: ptrErr } = await supabase.from('joined_trips').insert({
+        owner_id: user.uid,
+        trip_id: tripId,
+        trip_title: cleanTitle,
+        role: 'organizer',
       });
-      batch.set(doc(db, 'tripInvites', code), {
-        ...validInvite.data,
-        createdAt: serverTimestamp(),
+      if (ptrErr) throw ptrErr;
+
+      const { error: invErr } = await supabase.from('trip_invites').insert({
+        code,
+        trip_id: tripId,
+        trip_title: cleanTitle,
+        organizer_id: user.uid,
+        active: true,
       });
-      await batch.commit();
+      if (invErr) throw invErr;
 
       setTripPointers((prev) => [{ tripId, tripTitle: cleanTitle, role: 'organizer' }, ...prev]);
       setSelectedTripId(tripId);
@@ -345,7 +391,7 @@ export function GroupTripsPage() {
       setNewEnd('');
       showToast(`${td('Created')} "${cleanTitle}". ${td('Share invite code')}: ${code}`);
     } catch (err) {
-      setError(reportFirestoreError(err, OperationType.WRITE, `trips/${tripId}`));
+      setError(reportSupabaseError(err, OperationType.WRITE, `trips/${tripId}`));
     } finally {
       setBusy(false);
     }
@@ -364,34 +410,23 @@ export function GroupTripsPage() {
       setError(td('Enter a valid invite code (6–32 letters, numbers, underscores, or hyphens).'));
       return;
     }
+    if (!supabase) {
+      setError(td('Supabase is not configured.'));
+      return;
+    }
     setBusy(true);
     try {
-      const invSnap = await getDoc(doc(db, 'tripInvites', cleanCode));
-      if (!invSnap.exists() || invSnap.data().active !== true) {
-        setError(td('Invite code not found or no longer active.'));
+      const displayName = clampStr(profile.name || user.displayName || 'Friend', LIMITS.displayNameMax);
+      const { data: inv, error: joinErr } = await supabase.rpc('join_trip_by_code', {
+        p_code: cleanCode,
+        p_display_name: displayName,
+      });
+      if (joinErr || !inv) {
+        setError(joinErr?.message || td('Invite code not found or no longer active.'));
         return;
       }
-      const inv = invSnap.data();
-      const targetTripId = String(inv.tripId);
-      const targetTitle = String(inv.tripTitle ?? 'Group Trip');
-      const displayName = clampStr(profile.name || user.displayName || 'Friend', LIMITS.displayNameMax);
-
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'trips', targetTripId, 'members', user.uid), {
-        userId: user.uid,
-        displayName,
-        role: 'participant',
-        inviteCode: cleanCode,
-        joinedAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'users', user.uid, 'joinedTrips', targetTripId), {
-        ownerId: user.uid,
-        tripId: targetTripId,
-        tripTitle: clampStr(targetTitle, LIMITS.titleMax),
-        role: 'participant',
-        joinedAt: serverTimestamp(),
-      });
-      await batch.commit();
+      const targetTripId = String(inv.trip_id);
+      const targetTitle = String(inv.trip_title ?? 'Group Trip');
 
       setTripPointers((prev) =>
         prev.some((p) => p.tripId === targetTripId)
@@ -402,7 +437,7 @@ export function GroupTripsPage() {
       setJoinCodeInput('');
       showToast(`${td('Joined')} "${targetTitle}".`);
     } catch (err) {
-      setError(reportFirestoreError(err, OperationType.WRITE, `tripInvites/${cleanCode}`));
+      setError(reportSupabaseError(err, OperationType.WRITE, `trip_invites/${cleanCode}`));
     } finally {
       setBusy(false);
     }
@@ -476,32 +511,46 @@ export function GroupTripsPage() {
       return;
     }
 
+    if (!supabase) return;
     setBusy(true);
     try {
-      await setDoc(doc(db, 'trips', selectedTripId, 'expenses', expenseId), {
-        ...parsed.data,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      const d = parsed.data;
+      const { error: expErr } = await supabase.from('trip_expenses').insert({
+        id: expenseId,
+        trip_id: selectedTripId,
+        title: d.title,
+        amount: d.amount,
+        currency: d.currency,
+        category: d.category,
+        expense_date: d.date,
+        paid_by_user_id: d.paidByUserId,
+        created_by: d.createdBy,
+        split_mode: d.splitMode,
+        participant_ids: d.participantIds,
+        custom_shares: d.customShares ?? {},
+        notes: d.notes,
       });
+      if (expErr) throw expErr;
       setExpTitle('');
       setExpAmount('');
       setExpNotes('');
       setExpCustomValues({});
       showToast(td('Expense added and balances updated.'));
     } catch (err) {
-      setError(reportFirestoreError(err, OperationType.CREATE, `trips/${selectedTripId}/expenses/${expenseId}`));
+      setError(reportSupabaseError(err, OperationType.CREATE, `trip_expenses/${expenseId}`));
     } finally {
       setBusy(false);
     }
   };
 
   const handleDeleteExpense = async (expenseId: string) => {
-    if (!selectedTripId) return;
+    if (!selectedTripId || !supabase) return;
     try {
-      await deleteDoc(doc(db, 'trips', selectedTripId, 'expenses', expenseId));
+      const { error: delErr } = await supabase.from('trip_expenses').delete().eq('id', expenseId);
+      if (delErr) throw delErr;
       showToast(td('Expense removed.'));
     } catch (err) {
-      setError(reportFirestoreError(err, OperationType.DELETE, `trips/${selectedTripId}/expenses/${expenseId}`));
+      setError(reportSupabaseError(err, OperationType.DELETE, `trip_expenses/${expenseId}`));
     }
   };
 

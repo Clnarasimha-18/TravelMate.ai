@@ -1,17 +1,4 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
-import { db, OperationType, reportFirestoreError } from '../../lib/firebase';
+import { OperationType, reportSupabaseError, supabase } from '../../lib/supabase';
 import {
   clampStr,
   MAX_SUGGESTED_ATTRACTIONS,
@@ -28,19 +15,6 @@ import type {
 import { generateSuggestionRefId, SUGGESTION_COOLDOWN_MS } from './placeSuggestionsLogic';
 
 const COOLDOWN_KEY = 'tm_last_place_suggestion_at';
-
-function tsToIso(val: unknown): string {
-  if (
-    val &&
-    typeof val === 'object' &&
-    'toDate' in val &&
-    typeof (val as { toDate: () => Date }).toDate === 'function'
-  ) {
-    return (val as { toDate: () => Date }).toDate().toISOString();
-  }
-  if (typeof val === 'string') return val;
-  return new Date().toISOString();
-}
 
 function mapSuggestedAttractions(raw: unknown): SuggestedAttraction[] {
   if (!Array.isArray(raw)) return [];
@@ -78,7 +52,7 @@ function cleanSuggestedAttractionsInput(items: SuggestedAttraction[] | undefined
     }));
 }
 
-function mapDocToPlaceSuggestion(id: string, data: Record<string, unknown>): PlaceSuggestion {
+function mapRowToPlaceSuggestion(data: Record<string, unknown>): PlaceSuggestion {
   const rawStatus = data.status;
   const status: PlaceSuggestionStatus =
     rawStatus === 'approved' || rawStatus === 'rejected' || rawStatus === 'duplicate'
@@ -86,30 +60,30 @@ function mapDocToPlaceSuggestion(id: string, data: Record<string, unknown>): Pla
       : 'pending';
 
   return {
-    suggestionId: typeof data.suggestionId === 'string' && data.suggestionId ? data.suggestionId : id,
-    placeName: String(data.placeName ?? ''),
+    suggestionId: String(data.suggestion_id ?? ''),
+    placeName: String(data.place_name ?? ''),
     category: (typeof data.category === 'string' ? data.category : 'attractions') as DestinationCategoryId,
     description: String(data.description ?? ''),
-    whyAdd: String(data.whyAdd ?? ''),
+    whyAdd: String(data.why_add ?? ''),
     country: String(data.country ?? 'India'),
     state: String(data.state ?? ''),
     district: String(data.district ?? ''),
     city: String(data.city ?? ''),
-    locationName: String(data.locationName ?? ''),
+    locationName: String(data.location_name ?? ''),
     latitude: typeof data.latitude === 'number' ? data.latitude : 0,
     longitude: typeof data.longitude === 'number' ? data.longitude : 0,
-    mapLink: String(data.mapLink ?? ''),
-    submittedImageReference: String(data.submittedImageReference ?? ''),
-    optionalContactEmail: String(data.optionalContactEmail ?? ''),
-    suggestedAttractions: mapSuggestedAttractions(data.suggestedAttractions),
+    mapLink: String(data.map_link ?? ''),
+    submittedImageReference: String(data.submitted_image_reference ?? ''),
+    optionalContactEmail: String(data.optional_contact_email ?? ''),
+    suggestedAttractions: mapSuggestedAttractions(data.suggested_attractions),
     status,
-    submittedAt: tsToIso(data.submittedAt),
-    reviewedAt: data.reviewedAt ? tsToIso(data.reviewedAt) : undefined,
-    reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : undefined,
-    adminNotes: String(data.adminNotes ?? ''),
+    submittedAt: typeof data.submitted_at === 'string' ? data.submitted_at : new Date().toISOString(),
+    reviewedAt: typeof data.reviewed_at === 'string' ? data.reviewed_at : undefined,
+    reviewedBy: typeof data.reviewed_by === 'string' ? data.reviewed_by : undefined,
+    adminNotes: String(data.admin_notes ?? ''),
     publishedDestinationId:
-      typeof data.publishedDestinationId === 'string' && data.publishedDestinationId
-        ? data.publishedDestinationId
+      typeof data.published_destination_id === 'string' && data.published_destination_id
+        ? data.published_destination_id
         : undefined,
   };
 }
@@ -136,12 +110,13 @@ export interface SubmitPlaceSuggestionInput {
 export async function submitPlaceSuggestion(
   input: SubmitPlaceSuggestionInput,
 ): Promise<{ ok: boolean; suggestionId?: string; error?: string }> {
-  // Basic bot trap: silently reject filled hidden honeypot field
   if (input.honeypot && input.honeypot.trim().length > 0) {
     return { ok: false, error: 'Submission could not be processed. Please try again.' };
   }
+  if (!supabase) {
+    return { ok: false, error: 'Supabase is not configured.' };
+  }
 
-  // Client-side anti-spam cooldown
   try {
     const lastTs = Number(window.localStorage.getItem(COOLDOWN_KEY) ?? '0');
     if (Number.isFinite(lastTs) && lastTs > 0 && Date.now() - lastTs < SUGGESTION_COOLDOWN_MS) {
@@ -181,66 +156,93 @@ export async function submitPlaceSuggestion(
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Please check the required fields.' };
   }
 
-  try {
-    await setDoc(doc(db, 'placeSuggestions', suggestionId), {
-      ...parsed.data,
-      submittedAt: serverTimestamp(),
-    });
-    try {
-      window.localStorage.setItem(COOLDOWN_KEY, String(Date.now()));
-    } catch {
-      // Ignore storage unavailability
-    }
-    return { ok: true, suggestionId };
-  } catch (err) {
+  const d = parsed.data;
+  const { error } = await supabase.from('place_suggestions').insert({
+    suggestion_id: suggestionId,
+    place_name: d.placeName,
+    category: d.category,
+    description: d.description,
+    why_add: d.whyAdd,
+    country: d.country,
+    state: d.state,
+    district: d.district,
+    city: d.city,
+    location_name: d.locationName,
+    latitude: d.latitude,
+    longitude: d.longitude,
+    map_link: d.mapLink,
+    submitted_image_reference: d.submittedImageReference,
+    optional_contact_email: d.optionalContactEmail,
+    suggested_attractions: d.suggestedAttractions ?? [],
+    status: 'pending',
+    admin_notes: '',
+  });
+  if (error) {
     return {
       ok: false,
-      error: reportFirestoreError(err, OperationType.CREATE, `placeSuggestions/${suggestionId}`),
+      error: reportSupabaseError(error, OperationType.CREATE, `place_suggestions/${suggestionId}`),
     };
   }
+  try {
+    window.localStorage.setItem(COOLDOWN_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage unavailability
+  }
+  return { ok: true, suggestionId };
 }
 
 export async function fetchPlaceSuggestionsAdmin(): Promise<PlaceSuggestion[]> {
-  const q = query(
-    collection(db, 'placeSuggestions'),
-    orderBy('submittedAt', 'desc'),
-    limit(100),
-  );
-  const snap = await getDocs(q);
-  const items: PlaceSuggestion[] = [];
-  snap.forEach((docSnap) => {
-    items.push(mapDocToPlaceSuggestion(docSnap.id, docSnap.data()));
-  });
-  return items;
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('place_suggestions')
+    .select('*')
+    .order('submitted_at', { ascending: false })
+    .limit(100);
+  if (error || !data) {
+    if (error) throw new Error(reportSupabaseError(error, OperationType.LIST, 'place_suggestions'));
+    return [];
+  }
+  return (data as Record<string, unknown>[]).map(mapRowToPlaceSuggestion);
 }
 
-/**
- * Subscribes verified administrators to live community place suggestion updates
- * (bounded to 100 latest documents to match Firestore rules and quota limits).
- */
 export function subscribePlaceSuggestionsAdmin(
   onUpdate: (items: PlaceSuggestion[]) => void,
   onError?: (message: string) => void,
 ): () => void {
-  const q = query(
-    collection(db, 'placeSuggestions'),
-    orderBy('submittedAt', 'desc'),
-    limit(100),
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items: PlaceSuggestion[] = [];
-      snap.forEach((docSnap) => {
-        items.push(mapDocToPlaceSuggestion(docSnap.id, docSnap.data()));
-      });
-      onUpdate(items);
-    },
-    (err) => {
-      const msg = reportFirestoreError(err, OperationType.LIST, 'placeSuggestions');
-      if (onError) onError(msg);
-    },
-  );
+  if (!supabase) {
+    onUpdate([]);
+    return () => {};
+  }
+  let active = true;
+
+  const refresh = async () => {
+    try {
+      const items = await fetchPlaceSuggestionsAdmin();
+      if (active) onUpdate(items);
+    } catch (err) {
+      if (active && onError) {
+        onError(err instanceof Error ? err.message : 'Unable to load place suggestions.');
+      }
+    }
+  };
+
+  void refresh();
+
+  const channel = supabase
+    .channel('admin-place-suggestions')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'place_suggestions' },
+      () => {
+        void refresh();
+      },
+    )
+    .subscribe();
+
+  return () => {
+    active = false;
+    void supabase!.removeChannel(channel);
+  };
 }
 
 export async function reviewPlaceSuggestionAdmin(
@@ -266,6 +268,7 @@ export async function reviewPlaceSuggestionAdmin(
   },
   adminUid: string,
 ): Promise<{ ok: boolean; error?: string; saved?: PlaceSuggestion }> {
+  if (!supabase) return { ok: false, error: 'Supabase is not configured.' };
   const safeId = sanitizeFirestoreId(suggestion.suggestionId);
 
   const merged = {
@@ -305,65 +308,71 @@ export async function reviewPlaceSuggestionAdmin(
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid suggestion update.' };
   }
 
-  try {
-    const patch: Record<string, unknown> = {
-      placeName: parsed.data.placeName,
-      category: parsed.data.category,
-      description: parsed.data.description,
-      whyAdd: parsed.data.whyAdd,
-      country: parsed.data.country,
-      state: parsed.data.state,
-      district: parsed.data.district,
-      city: parsed.data.city,
-      locationName: parsed.data.locationName,
-      latitude: parsed.data.latitude,
-      longitude: parsed.data.longitude,
-      mapLink: parsed.data.mapLink,
-      submittedImageReference: parsed.data.submittedImageReference,
-      suggestedAttractions: parsed.data.suggestedAttractions ?? [],
-      status: parsed.data.status,
-      reviewedBy: adminUid,
-      reviewedAt: serverTimestamp(),
-      adminNotes: parsed.data.adminNotes,
-    };
-    if (parsed.data.publishedDestinationId !== undefined) {
-      patch.publishedDestinationId = parsed.data.publishedDestinationId;
-    }
+  const d = parsed.data;
+  const patch: Record<string, unknown> = {
+    place_name: d.placeName,
+    category: d.category,
+    description: d.description,
+    why_add: d.whyAdd,
+    country: d.country,
+    state: d.state,
+    district: d.district,
+    city: d.city,
+    location_name: d.locationName,
+    latitude: d.latitude,
+    longitude: d.longitude,
+    map_link: d.mapLink,
+    submitted_image_reference: d.submittedImageReference,
+    suggested_attractions: d.suggestedAttractions ?? [],
+    status: d.status,
+    reviewed_by: adminUid,
+    reviewed_at: new Date().toISOString(),
+    admin_notes: d.adminNotes,
+  };
+  if (d.publishedDestinationId !== undefined) {
+    patch.published_destination_id = d.publishedDestinationId;
+  }
 
-    await updateDoc(doc(db, 'placeSuggestions', safeId), patch);
-    return {
-      ok: true,
-      saved: {
-        ...suggestion,
-        ...parsed.data,
-        category: parsed.data.category as DestinationCategoryId,
-        suggestedAttractions: (parsed.data.suggestedAttractions ?? []).map((a) => ({
-          ...a,
-          category: a.category as DestinationCategoryId,
-        })),
-        reviewedAt: new Date().toISOString(),
-        reviewedBy: adminUid,
-      },
-    };
-  } catch (err) {
+  const { error } = await supabase
+    .from('place_suggestions')
+    .update(patch)
+    .eq('suggestion_id', safeId);
+  if (error) {
     return {
       ok: false,
-      error: reportFirestoreError(err, OperationType.UPDATE, `placeSuggestions/${safeId}`),
+      error: reportSupabaseError(error, OperationType.UPDATE, `place_suggestions/${safeId}`),
     };
   }
+  return {
+    ok: true,
+    saved: {
+      ...suggestion,
+      ...d,
+      category: d.category as DestinationCategoryId,
+      suggestedAttractions: (d.suggestedAttractions ?? []).map((a) => ({
+        ...a,
+        category: a.category as DestinationCategoryId,
+      })),
+      reviewedAt: new Date().toISOString(),
+      reviewedBy: adminUid,
+    },
+  };
 }
 
 export async function deletePlaceSuggestionAdmin(
   suggestionId: string,
 ): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase is not configured.' };
   const safeId = sanitizeFirestoreId(suggestionId);
-  try {
-    await deleteDoc(doc(db, 'placeSuggestions', safeId));
-    return { ok: true };
-  } catch (err) {
+  const { error } = await supabase
+    .from('place_suggestions')
+    .delete()
+    .eq('suggestion_id', safeId);
+  if (error) {
     return {
       ok: false,
-      error: reportFirestoreError(err, OperationType.DELETE, `placeSuggestions/${safeId}`),
+      error: reportSupabaseError(error, OperationType.DELETE, `place_suggestions/${safeId}`),
     };
   }
+  return { ok: true };
 }
