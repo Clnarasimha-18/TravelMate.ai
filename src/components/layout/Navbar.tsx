@@ -285,17 +285,20 @@ export function Navbar() {
                 </div>
               ))}
 
-              <div className="my-2 border-t border-line" />
+              {isAdmin && (
+                <>
+                  <div className="my-2 border-t border-line" />
 
-              <NavLink
-                to="/admin"
-                onClick={() => setMobileOpen(false)}
-                className={({ isActive }) => navLinkClass(isActive, false)}
-              >
-                <Settings className="h-4 w-4 shrink-0" />
-                <span className="flex-1">{t('admin')}</span>
-                {!isAdmin && <Lock className="h-3.5 w-3.5 text-ink-subtle" aria-hidden="true" />}
-              </NavLink>
+                  <NavLink
+                    to="/admin"
+                    onClick={() => setMobileOpen(false)}
+                    className={({ isActive }) => navLinkClass(isActive, false)}
+                  >
+                    <Settings className="h-4 w-4 shrink-0" />
+                    <span className="flex-1">{t('admin')}</span>
+                  </NavLink>
+                </>
+              )}
             </nav>
 
             <div className="shrink-0 space-y-2 border-t border-line px-3 py-2.5">
@@ -433,22 +436,21 @@ export function Navbar() {
             </div>
           ))}
 
-          <div className="my-2 border-t border-line" />
+          {isAdmin && (
+            <>
+              <div className="my-2 border-t border-line" />
 
-          <NavLink
-            to="/admin"
-            title={collapsed ? t('admin') : undefined}
-            aria-label={t('admin')}
-            className={({ isActive }) => navLinkClass(isActive, collapsed)}
-          >
-            <Settings className="h-4 w-4 shrink-0" />
-            {!collapsed && (
-              <>
-                <span className="flex-1">{t('admin')}</span>
-                {!isAdmin && <Lock className="h-3.5 w-3.5 text-ink-subtle" aria-hidden="true" />}
-              </>
-            )}
-          </NavLink>
+              <NavLink
+                to="/admin"
+                title={collapsed ? t('admin') : undefined}
+                aria-label={t('admin')}
+                className={({ isActive }) => navLinkClass(isActive, collapsed)}
+              >
+                <Settings className="h-4 w-4 shrink-0" />
+                {!collapsed && <span className="flex-1">{t('admin')}</span>}
+              </NavLink>
+            </>
+          )}
         </nav>
 
         {/* Bottom Language, Appearance & Profile (last) */}

@@ -3,10 +3,12 @@ import { PlusCircle } from 'lucide-react';
 import { APP_CONFIG } from '../../config/appConfig';
 import { useLanguage } from '../../modules/i18n/LanguageContext';
 import { useSuggestPlace } from '../../modules/suggestions/SuggestPlaceContext';
+import { useAppState } from '../../modules/auth/AuthContext';
 
 export function Footer() {
   const { t, td } = useLanguage();
   const { openSuggestPlace } = useSuggestPlace();
+  const { isAdmin } = useAppState();
 
   return (
     <footer className="border-t border-line bg-surface">
@@ -50,7 +52,9 @@ export function Footer() {
             <ul className="mt-3 space-y-2.5 text-sm text-ink-muted">
               <li><Link to="/planner" className="hover:text-ink">{t('footerAiPlanner')}</Link></li>
               <li><Link to="/dashboard?tab=journeys" className="hover:text-ink">{t('footerMyJourneys')}</Link></li>
-              <li><Link to="/admin" className="hover:text-ink">{t('footerAdmin')}</Link></li>
+              {isAdmin && (
+                <li><Link to="/admin" className="hover:text-ink">{t('footerAdmin')}</Link></li>
+              )}
             </ul>
           </div>
         </div>
