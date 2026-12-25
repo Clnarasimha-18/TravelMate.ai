@@ -1,0 +1,111 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-serif: "Playfair Display", Georgia, Cambria, "Times New Roman", serif;
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: var(--tm-canvas);
+  --color-surface: var(--tm-surface);
+  --color-surface-muted: var(--tm-surface-muted);
+  --color-ink: var(--tm-ink);
+  --color-ink-muted: var(--tm-ink-muted);
+  --color-ink-subtle: var(--tm-ink-subtle);
+  --color-line: var(--tm-line);
+  --color-accent: var(--tm-accent);
+  --color-accent-hover: var(--tm-accent-hover);
+  --color-accent-soft: var(--tm-accent-soft);
+  --color-accent-text: var(--tm-accent-text);
+  --color-gold: var(--tm-gold);
+  --color-gold-soft: var(--tm-gold-soft);
+}
+
+/* Luxury Editorial Travel Palette:
+   Light — Warm Ivory, Crisp White, Deep Forest Green, Champagne Gold, Charcoal */
+:root {
+  --tm-canvas: #f6f2ea;
+  --tm-surface: #ffffff;
+  --tm-surface-muted: #eee8dc;
+  --tm-ink: #1d221f;
+  --tm-ink-muted: #4b524d;
+  --tm-ink-subtle: #666d68;
+  --tm-line: #ddd5c5;
+  --tm-accent: #1b4332;
+  --tm-accent-hover: #132f23;
+  --tm-accent-soft: #e9f0eb;
+  --tm-accent-text: #1b4332;
+  --tm-gold: #a67c37;
+  --tm-gold-soft: #f5eedf;
+}
+
+/* Dark — Deep Charcoal-Pine, Elevated Charcoal, Warm Ivory, Forest Emerald, Champagne Gold */
+.dark {
+  --tm-canvas: #101513;
+  --tm-surface: #171e1b;
+  --tm-surface-muted: #202925;
+  --tm-ink: #f3efe6;
+  --tm-ink-muted: #cbc6bb;
+  --tm-ink-subtle: #9a968b;
+  --tm-line: #2a3530;
+  --tm-accent: #2f7354;
+  --tm-accent-hover: #245b42;
+  --tm-accent-soft: rgba(47, 115, 84, 0.24);
+  --tm-accent-text: #83cfa7;
+  --tm-gold: #d4af6a;
+  --tm-gold-soft: rgba(212, 175, 106, 0.16);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: var(--tm-canvas);
+    color: var(--tm-ink);
+  }
+
+  body {
+    background-color: var(--tm-canvas);
+    color: var(--tm-ink);
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  h1, h2 {
+    font-family: var(--font-serif);
+    text-wrap: balance;
+  }
+
+  h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  button, a, input, select, textarea {
+    outline-color: var(--tm-accent);
+  }
+
+  .dark input,
+  .dark select,
+  .dark textarea {
+    color-scheme: dark;
+  }
+}
+
+.font-serif-display {
+  font-family: var(--font-serif);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

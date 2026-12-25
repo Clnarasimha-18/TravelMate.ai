@@ -1,0 +1,1003 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Primitives
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'clnarasimha08@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isStrBetween(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalUrl(val) {
+      return val is string && val.size() <= 500 && (val.size() == 0 || val.matches('^https://.*'));
+    }
+
+    function isValidAssetUrl(val) {
+      return val is string && val.size() <= 500 && (val.size() == 0 || val.matches('^https://.*') || val.matches('^/.*'));
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 3 && val.size() <= 200 && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidOptionalEmail(val) {
+      return val is string && val.size() <= 200 && (val.size() == 0 || isValidEmail(val));
+    }
+
+    function isValidPlaceSuggestion(data, docId) {
+      return data.keys().hasAll([
+          'suggestionId', 'placeName', 'category', 'description', 'whyAdd',
+          'country', 'state', 'district', 'city', 'locationName',
+          'latitude', 'longitude', 'mapLink', 'submittedImageReference',
+          'optionalContactEmail', 'status', 'submittedAt', 'adminNotes'
+        ])
+        && data.keys().hasOnly([
+          'suggestionId', 'placeName', 'category', 'description', 'whyAdd',
+          'country', 'state', 'district', 'city', 'locationName',
+          'latitude', 'longitude', 'mapLink', 'submittedImageReference',
+          'optionalContactEmail', 'suggestedAttractions', 'status', 'submittedAt',
+          'reviewedAt', 'reviewedBy', 'adminNotes', 'publishedDestinationId'
+        ])
+        && isValidId(data.suggestionId)
+        && data.suggestionId == docId
+        && isStrBetween(data.placeName, 2, 140)
+        && isStrBetween(data.category, 2, 50)
+        && isStrBetween(data.description, 0, 1200)
+        && isStrBetween(data.whyAdd, 0, 600)
+        && isStrBetween(data.country, 2, 80)
+        && isStrBetween(data.state, 2, 80)
+        && isStrBetween(data.district, 0, 80)
+        && isStrBetween(data.city, 2, 80)
+        && isStrBetween(data.locationName, 2, 200)
+        && data.latitude is number && data.latitude >= -90 && data.latitude <= 90
+        && data.longitude is number && data.longitude >= -180 && data.longitude <= 180
+        && isValidOptionalUrl(data.mapLink)
+        && isValidOptionalUrl(data.submittedImageReference)
+        && isValidOptionalEmail(data.optionalContactEmail)
+        && (!('suggestedAttractions' in data) || isValidSuggestedAttractionsList(data.suggestedAttractions))
+        && data.status in ['pending', 'approved', 'rejected', 'duplicate']
+        && data.submittedAt is timestamp
+        && isStrBetween(data.adminNotes, 0, 800)
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
+        && (!('reviewedBy' in data) || isValidId(data.reviewedBy))
+        && (!('publishedDestinationId' in data) || isStrBetween(data.publishedDestinationId, 0, 128));
+    }
+
+    function isValidSuggestedAttractionItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'category', 'shortDescription', 'locationName', 'latitude', 'longitude', 'bestVisitingTime', 'imageUrl'])
+        && item.keys().hasOnly(['id', 'name', 'category', 'shortDescription', 'locationName', 'latitude', 'longitude', 'bestVisitingTime', 'imageUrl'])
+        && isValidId(item.id)
+        && isStrBetween(item.name, 2, 140)
+        && isStrBetween(item.category, 2, 50)
+        && isStrBetween(item.shortDescription, 0, 300)
+        && isStrBetween(item.locationName, 0, 200)
+        && item.latitude is number && item.latitude >= -90 && item.latitude <= 90
+        && item.longitude is number && item.longitude >= -180 && item.longitude <= 180
+        && isStrBetween(item.bestVisitingTime, 0, 120)
+        && isValidOptionalUrl(item.imageUrl);
+    }
+
+    function isValidSuggestedAttractionsList(items) {
+      return items is list
+        && items.size() <= 10
+        && (items.size() == 0 || isValidSuggestedAttractionItem(items[0]));
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidAdminRecord(data, docId) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == docId
+        && isStrBetween(data.grantedBy, 1, 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'homeCity', 'preferredStyle', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'homeCity', 'preferredStyle', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isStrBetween(data.displayName, 1, 80)
+        && isStrBetween(data.homeCity, 0, 80)
+        && data.preferredStyle in ['Balanced', 'Cultural', 'Nature', 'Relaxed']
+        && data.role in ['user', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['ownerId', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidEmail(data.email)
+        && (!('photoUrl' in data) || isValidOptionalUrl(data.photoUrl))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll(['ownerId', 'preferredCategories', 'interests', 'budgetLevel', 'preferredDurationDays', 'preferredRegion', 'travelStyle', 'personalizationEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'preferredCategories', 'interests', 'budgetLevel', 'preferredDurationDays', 'preferredRegion', 'travelStyle', 'personalizationEnabled', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.preferredCategories is list
+        && data.preferredCategories.size() <= 10
+        && (data.preferredCategories.size() == 0 || data.preferredCategories[0] is string)
+        && data.interests is list
+        && data.interests.size() <= 12
+        && (data.interests.size() == 0 || data.interests[0] is string)
+        && data.budgetLevel in ['Budget', 'Moderate', 'Comfort', 'Luxury']
+        && data.preferredDurationDays is int
+        && data.preferredDurationDays >= 1
+        && data.preferredDurationDays <= 30
+        && isStrBetween(data.preferredRegion, 0, 60)
+        && data.travelStyle in ['Solo', 'Couple', 'Family', 'Friends', 'Student', 'Balanced']
+        && data.personalizationEnabled is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFavourite(data, userId, destId) {
+      return data.keys().hasAll(['ownerId', 'destinationId', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'destinationId', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidId(data.destinationId)
+        && data.destinationId == destId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidJourney(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'startDate', 'daysCount', 'travellers', 'travelMode',
+          'totalBudgetInr', 'status', 'notes', 'startLocation', 'endLocation',
+          'intermediateStops', 'interests', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'startDate', 'daysCount', 'travellers', 'travelMode',
+          'totalBudgetInr', 'status', 'notes', 'startLocation', 'endLocation',
+          'intermediateStops', 'interests', 'totalDistanceKm', 'totalDurationMinutes',
+          'routeSource', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isStrBetween(data.title, 1, 140)
+        && isStrBetween(data.startDate, 0, 32)
+        && data.daysCount is int && data.daysCount >= 1 && data.daysCount <= 30
+        && data.travellers is int && data.travellers >= 1 && data.travellers <= 50
+        && data.travelMode in ['CAR', 'BIKE', 'BUS', 'TRAIN', 'WALKING']
+        && data.totalBudgetInr is number && data.totalBudgetInr >= 0 && data.totalBudgetInr <= 10000000
+        && data.status in ['Draft', 'Planned', 'Completed']
+        && isStrBetween(data.notes, 0, 2000)
+        && data.startLocation is map
+        && data.endLocation is map
+        && data.intermediateStops is list && data.intermediateStops.size() <= 20
+        && (data.intermediateStops.size() == 0 || data.intermediateStops[0] is map)
+        && data.interests is list && data.interests.size() <= 10
+        && (data.interests.size() == 0 || data.interests[0] is string)
+        && (!('totalDistanceKm' in data) || (data.totalDistanceKm is number && data.totalDistanceKm >= 0))
+        && (!('totalDurationMinutes' in data) || (data.totalDurationMinutes is number && data.totalDurationMinutes >= 0))
+        && (!('routeSource' in data) || data.routeSource in ['google-routes', 'straight-line-estimate'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBudget(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'startingLocation', 'destinationNames', 'travellers',
+          'daysCount', 'currency', 'accommodation', 'food', 'transportation',
+          'activities', 'other', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'startingLocation', 'destinationNames', 'travellers',
+          'daysCount', 'currency', 'accommodation', 'food', 'transportation',
+          'activities', 'other', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isStrBetween(data.title, 1, 140)
+        && isStrBetween(data.startingLocation, 0, 120)
+        && data.destinationNames is list && data.destinationNames.size() <= 15
+        && (data.destinationNames.size() == 0 || data.destinationNames[0] is string)
+        && data.travellers is int && data.travellers >= 1 && data.travellers <= 50
+        && data.daysCount is int && data.daysCount >= 1 && data.daysCount <= 60
+        && isStrBetween(data.currency, 3, 6)
+        && data.accommodation is number && data.accommodation >= 0
+        && data.food is number && data.food >= 0
+        && data.transportation is number && data.transportation >= 0
+        && data.activities is number && data.activities >= 0
+        && data.other is number && data.other >= 0
+        && isStrBetween(data.notes, 0, 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSuggestion(data) {
+      return data.keys().hasAll([
+          'authorId', 'name', 'state', 'district', 'city', 'category',
+          'description', 'sourceNote', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId', 'name', 'state', 'district', 'city', 'category',
+          'description', 'sourceNote', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.authorId)
+        && isStrBetween(data.name, 2, 120)
+        && isStrBetween(data.state, 2, 80)
+        && isStrBetween(data.district, 0, 80)
+        && isStrBetween(data.city, 2, 80)
+        && isStrBetween(data.category, 2, 50)
+        && isStrBetween(data.description, 10, 1200)
+        && isStrBetween(data.sourceNote, 0, 300)
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDestinationOverride(data, destId) {
+      return data.keys().hasAll([
+          'id', 'name', 'country', 'state', 'city', 'category',
+          'shortDescription', 'isFeatured', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'country', 'state', 'district', 'city', 'region',
+          'category', 'type', 'shortDescription', 'description', 'latitude', 'longitude',
+          'placeId', 'bestSeason', 'idealDuration', 'openingNote', 'entryFeeNote',
+          'officialSourceLabel', 'imageUrl', 'galleryUrls', 'travelTips',
+          'isFeatured', 'status', 'translations', 'createdBy', 'createdAt',
+          'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == destId
+        && isStrBetween(data.name, 2, 120)
+        && isStrBetween(data.country, 2, 80)
+        && isStrBetween(data.state, 2, 80)
+        && (!('district' in data) || isStrBetween(data.district, 0, 80))
+        && isStrBetween(data.city, 2, 80)
+        && (!('region' in data) || isStrBetween(data.region, 0, 60))
+        && isStrBetween(data.category, 2, 50)
+        && (!('type' in data) || isStrBetween(data.type, 0, 40))
+        && isStrBetween(data.shortDescription, 1, 300)
+        && (!('description' in data) || isStrBetween(data.description, 0, 3000))
+        && (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90))
+        && (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180))
+        && (!('placeId' in data) || isStrBetween(data.placeId, 0, 200))
+        && (!('bestSeason' in data) || isStrBetween(data.bestSeason, 0, 120))
+        && (!('idealDuration' in data) || isStrBetween(data.idealDuration, 0, 80))
+        && (!('openingNote' in data) || isStrBetween(data.openingNote, 0, 400))
+        && (!('entryFeeNote' in data) || isStrBetween(data.entryFeeNote, 0, 400))
+        && (!('officialSourceLabel' in data) || isStrBetween(data.officialSourceLabel, 0, 160))
+        && (!('imageUrl' in data) || isValidAssetUrl(data.imageUrl))
+        && (!('galleryUrls' in data) || (data.galleryUrls is list && data.galleryUrls.size() <= 12))
+        && (!('travelTips' in data) || (data.travelTips is list && data.travelTips.size() <= 12))
+        && data.isFeatured is bool
+        && (!('status' in data) || data.status in ['published', 'draft'])
+        && (!('translations' in data) || data.translations is map)
+        && (!('createdBy' in data) || isValidId(data.createdBy))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttraction(data, attrId) {
+      return data.keys().hasAll([
+          'id', 'parentDestinationId', 'name', 'category', 'shortDescription',
+          'description', 'country', 'state', 'city', 'locationName',
+          'latitude', 'longitude', 'galleryUrls', 'displayOrder', 'status',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'parentDestinationId', 'name', 'category', 'shortDescription',
+          'description', 'country', 'state', 'district', 'city', 'locationName',
+          'latitude', 'longitude', 'placeId', 'imageUrl', 'galleryUrls',
+          'bestVisitingTime', 'entryFeeNote', 'visitingNote', 'displayOrder',
+          'status', 'translations', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == attrId
+        && isValidId(data.parentDestinationId)
+        && isStrBetween(data.name, 2, 140)
+        && isStrBetween(data.category, 2, 50)
+        && isStrBetween(data.shortDescription, 1, 300)
+        && isStrBetween(data.description, 0, 3000)
+        && isStrBetween(data.country, 2, 80)
+        && isStrBetween(data.state, 2, 80)
+        && (!('district' in data) || isStrBetween(data.district, 0, 80))
+        && isStrBetween(data.city, 1, 80)
+        && isStrBetween(data.locationName, 1, 200)
+        && data.latitude is number && data.latitude >= -90 && data.latitude <= 90
+        && data.longitude is number && data.longitude >= -180 && data.longitude <= 180
+        && (!('placeId' in data) || isStrBetween(data.placeId, 0, 200))
+        && (!('imageUrl' in data) || isValidAssetUrl(data.imageUrl))
+        && data.galleryUrls is list && data.galleryUrls.size() <= 12
+        && (!('bestVisitingTime' in data) || isStrBetween(data.bestVisitingTime, 0, 120))
+        && (!('entryFeeNote' in data) || isStrBetween(data.entryFeeNote, 0, 300))
+        && (!('visitingNote' in data) || isStrBetween(data.visitingNote, 0, 500))
+        && data.displayOrder is int && data.displayOrder >= 0 && data.displayOrder <= 1000
+        && data.status in ['published', 'draft']
+        && (!('translations' in data) || data.translations is map)
+        && (!('createdBy' in data) || isValidId(data.createdBy))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidImageBackup(data, assetId) {
+      return data.keys().hasAll([
+          'id', 'entityType', 'entityId', 'entityName', 'originalUrl',
+          'backupUrl', 'attribution', 'license', 'backupStatus', 'notes',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'entityType', 'entityId', 'entityName', 'originalUrl',
+          'backupUrl', 'attribution', 'license', 'backupStatus', 'notes',
+          'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == assetId
+        && data.entityType in ['destination', 'attraction']
+        && isValidId(data.entityId)
+        && isStrBetween(data.entityName, 1, 140)
+        && isValidAssetUrl(data.originalUrl)
+        && isValidAssetUrl(data.backupUrl)
+        && isStrBetween(data.attribution, 0, 200)
+        && isStrBetween(data.license, 0, 120)
+        && data.backupStatus in ['backed_up', 'pending', 'external', 'missing', 'broken']
+        && isStrBetween(data.notes, 0, 400)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGroupTrip(data) {
+      return data.keys().hasAll([
+          'organizerId', 'title', 'startingLocation', 'startDate',
+          'endDate', 'status', 'currency', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'organizerId', 'title', 'startingLocation', 'startDate',
+          'endDate', 'status', 'currency', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.organizerId)
+        && isStrBetween(data.title, 2, 140)
+        && isStrBetween(data.startingLocation, 0, 120)
+        && isStrBetween(data.startDate, 0, 32)
+        && isStrBetween(data.endDate, 0, 32)
+        && data.status in ['Planning', 'Upcoming', 'Completed']
+        && isStrBetween(data.currency, 3, 6)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGroupMember(data, memberId) {
+      return data.keys().hasAll(['userId', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'role', 'inviteCode', 'joinedAt'])
+        && isValidId(data.userId)
+        && data.userId == memberId
+        && isStrBetween(data.displayName, 1, 80)
+        && data.role in ['organizer', 'participant']
+        && (!('inviteCode' in data) || isStrBetween(data.inviteCode, 0, 32))
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidJoinedTripPointer(data, userId, tripId) {
+      return data.keys().hasAll(['ownerId', 'tripId', 'tripTitle', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['ownerId', 'tripId', 'tripTitle', 'role', 'joinedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidId(data.tripId)
+        && data.tripId == tripId
+        && isStrBetween(data.tripTitle, 2, 140)
+        && data.role in ['organizer', 'participant']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidTripInvite(data, inviteCode) {
+      return data.keys().hasAll(['code', 'tripId', 'tripTitle', 'organizerId', 'active', 'createdAt'])
+        && data.keys().hasOnly(['code', 'tripId', 'tripTitle', 'organizerId', 'active', 'createdAt'])
+        && isValidId(data.code)
+        && data.code == inviteCode
+        && data.code.size() >= 6
+        && data.code.size() <= 32
+        && isValidId(data.tripId)
+        && isStrBetween(data.tripTitle, 2, 140)
+        && isValidId(data.organizerId)
+        && data.active is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroupExpense(data, tripId) {
+      return data.keys().hasAll([
+          'tripId', 'title', 'amount', 'currency', 'category', 'date',
+          'paidByUserId', 'createdBy', 'splitMode', 'participantIds',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tripId', 'title', 'amount', 'currency', 'category', 'date',
+          'paidByUserId', 'createdBy', 'splitMode', 'participantIds',
+          'customShares', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.tripId)
+        && data.tripId == tripId
+        && isStrBetween(data.title, 1, 140)
+        && data.amount is number && data.amount > 0 && data.amount <= 10000000
+        && isStrBetween(data.currency, 3, 6)
+        && data.category in ['Accommodation', 'Food', 'Transportation', 'Tickets', 'Shopping', 'Activities', 'Other']
+        && isStrBetween(data.date, 0, 32)
+        && isValidId(data.paidByUserId)
+        && isValidId(data.createdBy)
+        && data.splitMode in ['equal', 'custom', 'percentage']
+        && data.participantIds is list && data.participantIds.size() >= 1 && data.participantIds.size() <= 50
+        && data.participantIds[0] is string
+        && (!('customShares' in data) || data.customShares is map)
+        && isStrBetween(data.notes, 0, 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPoll(data) {
+      return data.keys().hasAll([
+          'creatorId', 'creatorName', 'title', 'question', 'category',
+          'options', 'allowMultiple', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'creatorId', 'creatorName', 'title', 'question', 'category',
+          'options', 'allowMultiple', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.creatorId)
+        && isStrBetween(data.creatorName, 1, 80)
+        && isStrBetween(data.title, 2, 140)
+        && isStrBetween(data.question, 0, 400)
+        && data.category in ['destination', 'dates', 'budget', 'activity', 'general']
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 8
+        && data.options[0] is map
+        && data.allowMultiple is bool
+        && data.status in ['open', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPollVote(data, pollId, voterId) {
+      return data.keys().hasAll(['pollId', 'voterId', 'voterName', 'selectedOptionIds', 'votedAt'])
+        && data.keys().hasOnly(['pollId', 'voterId', 'voterName', 'selectedOptionIds', 'votedAt'])
+        && isValidId(data.pollId)
+        && data.pollId == pollId
+        && isValidId(data.voterId)
+        && data.voterId == voterId
+        && isStrBetween(data.voterName, 1, 80)
+        && data.selectedOptionIds is list && data.selectedOptionIds.size() >= 1 && data.selectedOptionIds.size() <= 8
+        && data.selectedOptionIds[0] is string
+        && data.votedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Admins (RBAC Source of Truth)
+    // ---------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isAdmin() && isValidAdminRecord(incoming(), uid) && incoming().createdAt == request.time;
+      allow update: if isValidId(uid) && isAdmin() && isValidAdminRecord(incoming(), uid) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['grantedBy']);
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Users & Private PII Split Collections
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().role == 'user'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'homeCity', 'preferredStyle', 'updatedAt']))
+          ||
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'homeCity', 'preferredStyle', 'role', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Isolated PII subcollection (email, photoUrl)
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && docId == 'info'
+          && isVerifiedUser() && isOwner(userId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && docId == 'info'
+          && isVerifiedUser()
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && ((isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'photoUrl', 'updatedAt'])) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Personalization Preferences
+      match /preferences/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && docId == 'travel'
+          && isVerifiedUser() && isOwner(userId)
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && docId == 'travel'
+          && isVerifiedUser()
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && ((isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'preferredCategories', 'interests', 'budgetLevel', 'preferredDurationDays',
+            'preferredRegion', 'travelStyle', 'personalizationEnabled', 'updatedAt'
+          ])) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Favourites
+      match /favourites/{destinationId} {
+        allow get: if isValidId(userId) && isValidId(destinationId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(destinationId)
+          && isVerifiedUser() && isOwner(userId)
+          && isValidFavourite(incoming(), userId, destinationId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(destinationId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      }
+
+      // Saved Multi-Stop Journeys
+      match /journeys/{journeyId} {
+        allow get: if isValidId(userId) && isValidId(journeyId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(journeyId)
+          && isVerifiedUser() && isOwner(userId)
+          && isValidJourney(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(journeyId)
+          && isVerifiedUser()
+          && isValidJourney(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && ((isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'startDate', 'daysCount', 'travellers', 'travelMode',
+            'totalBudgetInr', 'status', 'notes', 'startLocation', 'endLocation',
+            'intermediateStops', 'interests', 'totalDistanceKm', 'totalDurationMinutes',
+            'routeSource', 'updatedAt'
+          ])) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(journeyId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      }
+
+      // Saved Budget Plans (Phase 5 foundation)
+      match /budgets/{budgetId} {
+        allow get: if isValidId(userId) && isValidId(budgetId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(budgetId)
+          && isVerifiedUser() && isOwner(userId)
+          && isValidBudget(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(budgetId)
+          && isVerifiedUser()
+          && isValidBudget(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && ((isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'startingLocation', 'destinationNames', 'travellers', 'daysCount',
+            'currency', 'accommodation', 'food', 'transportation', 'activities', 'other',
+            'notes', 'updatedAt'
+          ])) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(budgetId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      }
+
+      // Joined Group Trip Pointers (Owner-scoped index)
+      match /joinedTrips/{tripId} {
+        allow get: if isValidId(userId) && isValidId(tripId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(tripId)
+          && isVerifiedUser() && isOwner(userId)
+          && isValidJoinedTripPointer(incoming(), userId, tripId)
+          && incoming().joinedAt == request.time
+          && (
+            (incoming().role == 'organizer'
+              && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.organizerId == request.auth.uid)
+            || (incoming().role == 'participant'
+              && existsAfter(/databases/$(database)/documents/trips/$(tripId)/members/$(request.auth.uid)))
+          );
+        allow update: if isValidId(userId) && isValidId(tripId)
+          && isVerifiedUser() && isOwner(userId)
+          && isValidJoinedTripPointer(incoming(), userId, tripId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().tripId == existing().tripId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['tripTitle']);
+        allow delete: if isValidId(userId) && isValidId(tripId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Community Destination Suggestions
+    // ---------------------------------------------------------
+    match /suggestions/{suggestionId} {
+      allow get: if isValidId(suggestionId) && isSignedIn() && (existing().authorId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().authorId == request.auth.uid || isAdmin());
+      allow create: if isValidId(suggestionId)
+        && isVerifiedUser()
+        && isValidSuggestion(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(suggestionId)
+        && isVerifiedUser()
+        && isValidSuggestion(incoming())
+        && isAdmin()
+        && existing().status == 'pending'
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(suggestionId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Community Missing Places Submissions (Public Pending Create, Admin-Only Read/Review)
+    // ---------------------------------------------------------
+    match /placeSuggestions/{suggestionId} {
+      allow get: if isValidId(suggestionId) && isAdmin();
+      allow list: if request.query.limit != null && request.query.limit <= 100 && isAdmin();
+      allow create: if isValidId(suggestionId)
+        && isValidPlaceSuggestion(incoming(), suggestionId)
+        && incoming().status == 'pending'
+        && incoming().adminNotes == ''
+        && incoming().submittedAt == request.time
+        && !('reviewedAt' in incoming())
+        && !('reviewedBy' in incoming())
+        && !('publishedDestinationId' in incoming());
+      allow update: if isValidId(suggestionId)
+        && isAdmin()
+        && isValidPlaceSuggestion(incoming(), suggestionId)
+        && incoming().suggestionId == existing().suggestionId
+        && incoming().submittedAt == existing().submittedAt
+        && incoming().reviewedBy == request.auth.uid
+        && incoming().reviewedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'placeName', 'category', 'description', 'whyAdd', 'country', 'state',
+          'district', 'city', 'locationName', 'latitude', 'longitude', 'mapLink',
+          'submittedImageReference', 'suggestedAttractions', 'status', 'reviewedAt',
+          'reviewedBy', 'adminNotes', 'publishedDestinationId'
+        ]);
+      allow delete: if isValidId(suggestionId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Public Catalog Overrides (Bounded Read, Admin-Write Only)
+    // ---------------------------------------------------------
+    match /destinations/{destinationId} {
+      allow get: if isValidId(destinationId)
+        && (!('status' in existing()) || existing().status == 'published' || isAdmin());
+      allow list: if request.query.limit != null && request.query.limit <= 100
+        && (isAdmin() || !('status' in existing()) || existing().status == 'published');
+      allow create: if isValidId(destinationId)
+        && isAdmin()
+        && isValidDestinationOverride(incoming(), destinationId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(destinationId)
+        && isAdmin()
+        && isValidDestinationOverride(incoming(), destinationId)
+        && incoming().id == existing().id
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'country', 'state', 'district', 'city', 'region', 'category', 'type',
+          'shortDescription', 'description', 'latitude', 'longitude', 'placeId',
+          'bestSeason', 'idealDuration', 'openingNote', 'entryFeeNote',
+          'officialSourceLabel', 'imageUrl', 'galleryUrls', 'travelTips',
+          'isFeatured', 'status', 'translations', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(destinationId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Key Attractions Linked to Destinations (Admin-Write Only)
+    // ---------------------------------------------------------
+    match /attractions/{attractionId} {
+      allow get: if isValidId(attractionId) && (existing().status == 'published' || isAdmin());
+      allow list: if request.query.limit != null && request.query.limit <= 100
+        && (existing().status == 'published' || isAdmin());
+      allow create: if isValidId(attractionId)
+        && isAdmin()
+        && isValidAttraction(incoming(), attractionId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(attractionId)
+        && isAdmin()
+        && isValidAttraction(incoming(), attractionId)
+        && incoming().id == existing().id
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'parentDestinationId', 'name', 'category', 'shortDescription', 'description',
+          'country', 'state', 'district', 'city', 'locationName', 'latitude', 'longitude',
+          'placeId', 'imageUrl', 'galleryUrls', 'bestVisitingTime', 'entryFeeNote',
+          'visitingNote', 'displayOrder', 'status', 'translations', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(attractionId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Image Backup & Attribution Tracking (Admin-Only)
+    // ---------------------------------------------------------
+    match /imageBackups/{assetId} {
+      allow get: if isValidId(assetId) && isAdmin();
+      allow list: if request.query.limit != null && request.query.limit <= 100 && isAdmin();
+      allow create: if isValidId(assetId)
+        && isAdmin()
+        && isValidImageBackup(incoming(), assetId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(assetId)
+        && isAdmin()
+        && isValidImageBackup(incoming(), assetId)
+        && incoming().id == existing().id
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'entityName', 'originalUrl', 'backupUrl', 'attribution', 'license',
+          'backupStatus', 'notes', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(assetId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Collaborative Group Trips Foundation (Master Gate)
+    // ---------------------------------------------------------
+    match /trips/{tripId} {
+      function isTripMember(tId) {
+        return isSignedIn() && exists(/databases/$(database)/documents/trips/$(tId)/members/$(request.auth.uid));
+      }
+
+      allow get: if isValidId(tripId) && isSignedIn() && (existing().organizerId == request.auth.uid || isTripMember(tripId) || isAdmin());
+      allow list: if isSignedIn() && (existing().organizerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(tripId)
+        && isVerifiedUser()
+        && isValidGroupTrip(incoming())
+        && incoming().organizerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/trips/$(tripId)/members/$(request.auth.uid));
+      allow update: if isValidId(tripId)
+        && isVerifiedUser()
+        && isValidGroupTrip(incoming())
+        && existing().status != 'Completed'
+        && incoming().organizerId == existing().organizerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && ((existing().organizerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'startingLocation', 'startDate', 'endDate', 'status', 'currency', 'updatedAt'
+        ])) || isAdmin());
+      allow delete: if isValidId(tripId) && isVerifiedUser() && (existing().organizerId == request.auth.uid || isAdmin());
+
+      match /members/{memberId} {
+        allow get: if isValidId(tripId) && isValidId(memberId) && isSignedIn() && (
+          isOwner(memberId)
+          || get(/databases/$(database)/documents/trips/$(tripId)).data.organizerId == request.auth.uid
+          || isTripMember(tripId)
+          || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          get(/databases/$(database)/documents/trips/$(tripId)).data.organizerId == request.auth.uid
+          || isTripMember(tripId)
+          || isAdmin()
+        );
+        allow create: if isValidId(tripId) && isValidId(memberId)
+          && isVerifiedUser()
+          && isValidGroupMember(incoming(), memberId)
+          && incoming().joinedAt == request.time
+          && (
+            (isOwner(memberId) && incoming().role == 'organizer'
+              && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.organizerId == request.auth.uid)
+            || (isOwner(memberId) && incoming().role == 'participant'
+              && ('inviteCode' in incoming())
+              && isValidId(incoming().inviteCode)
+              && get(/databases/$(database)/documents/tripInvites/$(incoming().inviteCode)).data.active == true
+              && get(/databases/$(database)/documents/tripInvites/$(incoming().inviteCode)).data.tripId == tripId)
+            || (get(/databases/$(database)/documents/trips/$(tripId)).data.organizerId == request.auth.uid
+              && incoming().role == 'participant')
+            || isAdmin()
+          );
+        allow update: if isValidId(tripId) && isValidId(memberId)
+          && isVerifiedUser()
+          && isValidGroupMember(incoming(), memberId)
+          && incoming().userId == existing().userId
+          && incoming().joinedAt == existing().joinedAt
+          && ((get(/databases/$(database)/documents/trips/$(tripId)).data.organizerId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role'])) || isAdmin());
+        allow delete: if isValidId(tripId) && isValidId(memberId) && isVerifiedUser() && (
+          isOwner(memberId)
+          || get(/databases/$(database)/documents/trips/$(tripId)).data.organizerId == request.auth.uid
+          || isAdmin()
+        );
+      }
+
+      // Shared Group Expenses (Master Gate: current members, organizer, or admin)
+      match /expenses/{expenseId} {
+        function isParentOrganizer() {
+          return isSignedIn() && get(/databases/$(database)/documents/trips/$(tripId)).data.organizerId == request.auth.uid;
+        }
+
+        allow get: if isValidId(tripId) && isValidId(expenseId) && isSignedIn() && (isParentOrganizer() || isTripMember(tripId) || isAdmin());
+        allow list: if isSignedIn() && (isParentOrganizer() || isTripMember(tripId) || isAdmin());
+        allow create: if isValidId(tripId) && isValidId(expenseId)
+          && isVerifiedUser()
+          && isValidGroupExpense(incoming(), tripId)
+          && incoming().createdBy == request.auth.uid
+          && (isParentOrganizer() || isTripMember(tripId) || isAdmin())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(tripId) && isValidId(expenseId)
+          && isVerifiedUser()
+          && isValidGroupExpense(incoming(), tripId)
+          && incoming().tripId == existing().tripId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isParentOrganizer() || existing().createdBy == request.auth.uid || isAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'amount', 'currency', 'category', 'date',
+            'paidByUserId', 'splitMode', 'participantIds', 'customShares',
+            'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(tripId) && isValidId(expenseId)
+          && isVerifiedUser()
+          && (isParentOrganizer() || existing().createdBy == request.auth.uid || isAdmin());
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Trip Invite Codes (Get-by-code; organizer-scoped list only)
+    // ---------------------------------------------------------
+    match /tripInvites/{inviteCode} {
+      allow get: if isValidId(inviteCode) && isSignedIn();
+      allow list: if isSignedIn() && (existing().organizerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(inviteCode)
+        && isVerifiedUser()
+        && isValidTripInvite(incoming(), inviteCode)
+        && incoming().organizerId == request.auth.uid
+        && incoming().active == true
+        && incoming().createdAt == request.time
+        && getAfter(/databases/$(database)/documents/trips/$(incoming().tripId)).data.organizerId == request.auth.uid;
+      allow update: if isValidId(inviteCode)
+        && isVerifiedUser()
+        && isValidTripInvite(incoming(), inviteCode)
+        && incoming().code == existing().code
+        && incoming().tripId == existing().tripId
+        && incoming().organizerId == existing().organizerId
+        && incoming().createdAt == existing().createdAt
+        && (existing().organizerId == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'tripTitle']);
+      allow delete: if isValidId(inviteCode)
+        && isVerifiedUser()
+        && (existing().organizerId == request.auth.uid || isAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // Standalone Friend Decision Polls
+    // ---------------------------------------------------------
+    match /polls/{pollId} {
+      allow get: if isValidId(pollId) && isSignedIn();
+      allow list: if isSignedIn() && (existing().creatorId == request.auth.uid || isAdmin());
+      allow create: if isValidId(pollId)
+        && isVerifiedUser()
+        && isValidPoll(incoming())
+        && incoming().creatorId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(pollId)
+        && isVerifiedUser()
+        && isValidPoll(incoming())
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().creatorId == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'question', 'status', 'updatedAt']);
+      allow delete: if isValidId(pollId)
+        && isVerifiedUser()
+        && (existing().creatorId == request.auth.uid || isAdmin());
+
+      match /votes/{voterId} {
+        allow get: if isValidId(pollId) && isValidId(voterId) && isSignedIn();
+        allow list: if isSignedIn();
+        allow create: if isValidId(pollId) && isValidId(voterId)
+          && isVerifiedUser()
+          && isOwner(voterId)
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'open'
+          && isValidPollVote(incoming(), pollId, voterId)
+          && incoming().votedAt == request.time;
+        allow update: if isValidId(pollId) && isValidId(voterId)
+          && isVerifiedUser()
+          && isOwner(voterId)
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'open'
+          && isValidPollVote(incoming(), pollId, voterId)
+          && incoming().pollId == existing().pollId
+          && incoming().voterId == existing().voterId
+          && incoming().votedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['voterName', 'selectedOptionIds', 'votedAt']);
+        allow delete: if isValidId(pollId) && isValidId(voterId)
+          && isVerifiedUser()
+          && (
+            isOwner(voterId)
+            || get(/databases/$(database)/documents/polls/$(pollId)).data.creatorId == request.auth.uid
+            || isAdmin()
+          );
+      }
+    }
+  }
+}

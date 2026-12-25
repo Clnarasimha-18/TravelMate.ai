@@ -1,0 +1,445 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted marker granting administrative RBAC access to a verified user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Non-PII user profile document stored per authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "homeCity": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "preferredStyle": { "type": "string", "enum": ["Balanced", "Cultural", "Nature", "Relaxed"] },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "homeCity", "preferredStyle", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document storing user email strictly for owner and admin reads.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "createdAt", "updatedAt"]
+    },
+    "UserPreferencesDoc": {
+      "title": "UserPreferencesDoc",
+      "description": "Personalization travel preferences for recommendations and Surprise Me.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "preferredCategories": { "type": "array", "description": "Up to 10 category IDs." },
+        "interests": { "type": "array", "description": "Up to 12 interest labels." },
+        "budgetLevel": { "type": "string", "enum": ["Budget", "Moderate", "Comfort", "Luxury"] },
+        "preferredDurationDays": { "type": "integer" },
+        "preferredRegion": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "travelStyle": { "type": "string", "enum": ["Solo", "Couple", "Family", "Friends", "Student", "Balanced"] },
+        "personalizationEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "preferredCategories", "interests", "budgetLevel", "preferredDurationDays", "preferredRegion", "travelStyle", "personalizationEnabled", "updatedAt"]
+    },
+    "FavouriteDestination": {
+      "title": "FavouriteDestination",
+      "description": "Bookmarked destination record owned by a single user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "destinationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "destinationId", "createdAt"]
+    },
+    "SavedJourneyDoc": {
+      "title": "SavedJourneyDoc",
+      "description": "User-owned multi-stop journey plan stored in Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "startDate": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "daysCount": { "type": "integer" },
+        "travellers": { "type": "integer" },
+        "travelMode": { "type": "string", "enum": ["CAR", "BIKE", "BUS", "TRAIN", "WALKING"] },
+        "totalBudgetInr": { "type": "number" },
+        "status": { "type": "string", "enum": ["Draft", "Planned", "Completed"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "startLocation": { "type": "object" },
+        "endLocation": { "type": "object" },
+        "intermediateStops": { "type": "array", "description": "Up to 20 intermediate stops." },
+        "interests": { "type": "array", "description": "Up to 10 interest labels." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "startDate", "daysCount", "travellers", "travelMode", "totalBudgetInr", "status", "notes", "startLocation", "endLocation", "intermediateStops", "interests", "createdAt", "updatedAt"]
+    },
+    "BudgetPlanDoc": {
+      "title": "BudgetPlanDoc",
+      "description": "User-owned trip budget estimate plan with category breakdown.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "startingLocation": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "destinationNames": { "type": "array", "description": "Up to 15 destinations." },
+        "travellers": { "type": "integer" },
+        "daysCount": { "type": "integer" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "accommodation": { "type": "number" },
+        "food": { "type": "number" },
+        "transportation": { "type": "number" },
+        "activities": { "type": "number" },
+        "other": { "type": "number" },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "startingLocation", "destinationNames", "travellers", "daysCount", "currency", "accommodation", "food", "transportation", "activities", "other", "notes", "createdAt", "updatedAt"]
+    },
+    "DestinationSuggestionDoc": {
+      "title": "DestinationSuggestionDoc",
+      "description": "Community-submitted destination suggestion awaiting admin review.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "sourceNote": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "name", "state", "district", "city", "category", "description", "sourceNote", "status", "createdAt", "updatedAt"]
+    },
+    "DestinationOverrideDoc": {
+      "title": "DestinationOverrideDoc",
+      "description": "Admin-managed destination record (full or partial override) persisted in Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "region": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "type": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "shortDescription": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 3000 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "placeId": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "bestSeason": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "idealDuration": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "openingNote": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "entryFeeNote": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "officialSourceLabel": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "imageUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "galleryUrls": { "type": "array", "description": "Up to 12 photo URLs." },
+        "travelTips": { "type": "array", "description": "Up to 12 practical travel tips." },
+        "isFeatured": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "translations": { "type": "object", "description": "Optional multilingual overrides keyed by ISO language code." },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "country", "state", "city", "category", "shortDescription", "isFeatured", "updatedBy", "updatedAt"]
+    },
+    "AttractionDoc": {
+      "title": "AttractionDoc",
+      "description": "Structured key attraction linked to a parent destination with its own geographical coordinates and location metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentDestinationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "shortDescription": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 3000 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "locationName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "placeId": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "imageUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "galleryUrls": { "type": "array", "description": "Up to 12 photo URLs." },
+        "bestVisitingTime": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "entryFeeNote": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "visitingNote": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "displayOrder": { "type": "integer" },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "translations": { "type": "object", "description": "Optional multilingual overrides keyed by ISO language code." },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "parentDestinationId", "name", "category", "shortDescription", "description", "country", "state", "city", "locationName", "latitude", "longitude", "galleryUrls", "displayOrder", "status", "updatedBy", "updatedAt"]
+    },
+    "ImageBackupDoc": {
+      "title": "ImageBackupDoc",
+      "description": "Admin-only image attribution, licensing, and backup tracking record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": { "type": "string", "enum": ["destination", "attraction"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "originalUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "backupUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "attribution": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "license": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "backupStatus": { "type": "string", "enum": ["backed_up", "pending", "external", "missing", "broken"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "entityType", "entityId", "entityName", "originalUrl", "backupUrl", "attribution", "license", "backupStatus", "notes", "updatedBy", "updatedAt"]
+    },
+    "GroupTripDoc": {
+      "title": "GroupTripDoc",
+      "description": "Shared collaborative group trip root document with organizer ownership.",
+      "type": "object",
+      "properties": {
+        "organizerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "startingLocation": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "startDate": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "endDate": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Planning", "Upcoming", "Completed"] },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organizerId", "title", "startingLocation", "startDate", "endDate", "status", "currency", "createdAt", "updatedAt"]
+    },
+    "GroupMemberDoc": {
+      "title": "GroupMemberDoc",
+      "description": "Membership record controlling access to a group trip subcollections.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["organizer", "participant"] },
+        "inviteCode": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "role", "joinedAt"]
+    },
+    "TripInviteDoc": {
+      "title": "TripInviteDoc",
+      "description": "Lookup record allowing invited friends to join a specific group trip via invite code.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tripId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tripTitle": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "organizerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "tripId", "tripTitle", "organizerId", "active", "createdAt"]
+    },
+    "JoinedTripPointerDoc": {
+      "title": "JoinedTripPointerDoc",
+      "description": "Owner-scoped index pointer listing group trips a user created or joined.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tripId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tripTitle": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "role": { "type": "string", "enum": ["organizer", "participant"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "tripId", "tripTitle", "role", "joinedAt"]
+    },
+    "GroupExpenseDoc": {
+      "title": "GroupExpenseDoc",
+      "description": "Shared group expense supporting equal, custom, and percentage splits.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "category": { "type": "string", "enum": ["Accommodation", "Food", "Transportation", "Tickets", "Shopping", "Activities", "Other"] },
+        "date": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "paidByUserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "splitMode": { "type": "string", "enum": ["equal", "custom", "percentage"] },
+        "participantIds": { "type": "array", "description": "Up to 50 member UIDs sharing this expense." },
+        "customShares": { "type": "object" },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "title", "amount", "currency", "category", "date", "paidByUserId", "createdBy", "splitMode", "participantIds", "notes", "createdAt", "updatedAt"]
+    },
+    "PollDoc": {
+      "title": "PollDoc",
+      "description": "Standalone friend decision poll shareable via invite link.",
+      "type": "object",
+      "properties": {
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "question": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "category": { "type": "string", "enum": ["destination", "dates", "budget", "activity", "general"] },
+        "options": { "type": "array", "description": "2 to 8 selectable poll options." },
+        "allowMultiple": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["creatorId", "creatorName", "title", "question", "category", "options", "allowMultiple", "status", "createdAt", "updatedAt"]
+    },
+    "PollVoteDoc": {
+      "title": "PollVoteDoc",
+      "description": "Single authenticated voter response inside a friend decision poll.",
+      "type": "object",
+      "properties": {
+        "pollId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "selectedOptionIds": { "type": "array", "description": "1 to 8 chosen option IDs." },
+        "votedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pollId", "voterId", "voterName", "selectedOptionIds", "votedAt"]
+    },
+    "PlaceSuggestionDoc": {
+      "title": "PlaceSuggestionDoc",
+      "description": "Community-submitted missing place suggestion with public pending-only creation and admin-only read/review (protects voluntary contact email PII).",
+      "type": "object",
+      "properties": {
+        "suggestionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "placeName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 1200 },
+        "whyAdd": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "locationName": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "mapLink": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "submittedImageReference": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "optionalContactEmail": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "suggestedAttractions": { "type": "array", "description": "Up to 10 visitor-suggested key attractions linked to this main destination." },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "duplicate"] },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "reviewedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminNotes": { "type": "string", "minLength": 0, "maxLength": 800 },
+        "publishedDestinationId": { "type": "string", "minLength": 0, "maxLength": 128 }
+      },
+      "required": ["suggestionId", "placeName", "category", "description", "whyAdd", "country", "state", "district", "city", "locationName", "latitude", "longitude", "mapLink", "submittedImageReference", "optionalContactEmail", "status", "submittedAt", "adminNotes"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role marker docs checked by RBAC security rules."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Per-user non-PII profile document (strict owner/admin access)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII document (email, photoUrl) accessible only to owner or admin."
+    },
+    "/users/{userId}/preferences/{docId}": {
+      "schema": { "$ref": "#/entities/UserPreferencesDoc" },
+      "description": "Saved travel preferences used for personalized recommendations."
+    },
+    "/users/{userId}/favourites/{destinationId}": {
+      "schema": { "$ref": "#/entities/FavouriteDestination" },
+      "description": "User-bookmarked destinations."
+    },
+    "/users/{userId}/journeys/{journeyId}": {
+      "schema": { "$ref": "#/entities/SavedJourneyDoc" },
+      "description": "User-saved multi-stop journeys."
+    },
+    "/users/{userId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/BudgetPlanDoc" },
+      "description": "User-saved trip budget plans."
+    },
+    "/suggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/DestinationSuggestionDoc" },
+      "description": "Community destination suggestions reviewed by admins."
+    },
+    "/destinations/{destinationId}": {
+      "schema": { "$ref": "#/entities/DestinationOverrideDoc" },
+      "description": "Admin-managed destination additions/edits synced across users."
+    },
+    "/attractions/{attractionId}": {
+      "schema": { "$ref": "#/entities/AttractionDoc" },
+      "description": "Key attractions linked to parent destinations, each with its own verified coordinates."
+    },
+    "/imageBackups/{assetId}": {
+      "schema": { "$ref": "#/entities/ImageBackupDoc" },
+      "description": "Admin-only image attribution, licensing, and backup verification records."
+    },
+    "/users/{userId}/joinedTrips/{tripId}": {
+      "schema": { "$ref": "#/entities/JoinedTripPointerDoc" },
+      "description": "Owner-scoped index of group trips created or joined by the user."
+    },
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/GroupTripDoc" },
+      "description": "Collaborative group trips secured by organizer and member gates."
+    },
+    "/trips/{tripId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/GroupMemberDoc" },
+      "description": "Group trip membership docs enforcing Master Gate access."
+    },
+    "/trips/{tripId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/GroupExpenseDoc" },
+      "description": "Shared group trip expenses protected by Master Gate."
+    },
+    "/tripInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/TripInviteDoc" },
+      "description": "Get-by-code invite lookup allowing friends to join a group trip."
+    },
+    "/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/PollDoc" },
+      "description": "Standalone friend decision polls shareable by direct link."
+    },
+    "/polls/{pollId}/votes/{voterId}": {
+      "schema": { "$ref": "#/entities/PollVoteDoc" },
+      "description": "Individual authenticated friend votes inside a poll."
+    },
+    "/placeSuggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/PlaceSuggestionDoc" },
+      "description": "Public missing-place submissions (pending-only create; strictly admin-only get/list/update/delete)."
+    }
+  }
+}

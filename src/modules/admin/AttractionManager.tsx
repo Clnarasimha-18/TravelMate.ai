@@ -1,0 +1,825 @@
+import { useMemo, useState, type FormEvent } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Globe2,
+  Image as ImageIcon,
+  MapPin,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { DESTINATION_CATEGORIES, getCategoryLabel } from '../../config/appConfig';
+import type {
+  Attraction,
+  ContentStatus,
+  Destination,
+  DestinationCategoryId,
+  LocalizedPlaceText,
+} from '../../types/domain';
+import { useLanguage } from '../i18n/LanguageContext';
+import { LocationPickerMap, type PickedLocation } from './LocationPickerMap';
+import {
+  filterVisibleAttractions,
+  isSafeImageAssetUrl,
+  reorderAttractions,
+  slugifySafeId,
+  validateGlobalCoordinates,
+} from '../attractions/attractionsLogic';
+import {
+  deleteAttractionAdmin,
+  persistAttractionOrdersAdmin,
+  saveAttractionAdmin,
+} from '../attractions/attractionsService';
+
+const QUICK_LOCALES = [
+  { code: 'te', label: 'Telugu (తెలుగు)' },
+  { code: 'hi', label: 'Hindi (हिन्दी)' },
+  { code: 'ta', label: 'Tamil (தமிழ்)' },
+  { code: 'kn', label: 'Kannada (ಕನ್ನಡ)' },
+  { code: 'ml', label: 'Malayalam (മലയാളം)' },
+  { code: 'ur', label: 'Urdu (اردو)' },
+  { code: 'fr', label: 'French (Français)' },
+  { code: 'es', label: 'Spanish (Español)' },
+];
+
+interface AttractionManagerProps {
+  destinations: Destination[];
+  selectedDestinationId: string;
+  onSelectDestinationId: (id: string) => void;
+  attractions: Attraction[];
+  onAttractionsChange: (next: Attraction[]) => void;
+  adminUid: string;
+}
+
+interface AttractionDraft {
+  id: string | null;
+  name: string;
+  category: DestinationCategoryId;
+  shortDescription: string;
+  description: string;
+  country: string;
+  state: string;
+  district: string;
+  city: string;
+  locationName: string;
+  latitude: number;
+  longitude: number;
+  placeId: string;
+  imageUrl: string;
+  galleryText: string;
+  bestVisitingTime: string;
+  entryFeeNote: string;
+  visitingNote: string;
+  status: ContentStatus;
+  translations: Record<string, LocalizedPlaceText>;
+}
+
+function makeEmptyDraft(dest: Destination | undefined): AttractionDraft {
+  return {
+    id: null,
+    name: '',
+    category: dest?.category ?? 'attractions',
+    shortDescription: '',
+    description: '',
+    country: dest?.country ?? 'India',
+    state: dest?.state ?? '',
+    district: dest?.district ?? '',
+    city: '',
+    locationName: '',
+    // Deliberately leave coordinates blank-ish / distinct prompt so admins pick the attraction's own location!
+    latitude: dest?.latitude ?? 17.385,
+    longitude: dest?.longitude ?? 78.4867,
+    placeId: '',
+    imageUrl: '',
+    galleryText: '',
+    bestVisitingTime: '',
+    entryFeeNote: '',
+    visitingNote: '',
+    status: 'published',
+    translations: {},
+  };
+}
+
+export function AttractionManager({
+  destinations,
+  selectedDestinationId,
+  onSelectDestinationId,
+  attractions,
+  onAttractionsChange,
+  adminUid,
+}: AttractionManagerProps) {
+  const { td } = useLanguage();
+  const [destSearch, setDestSearch] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [locationPickedExplicitly, setLocationPickedExplicitly] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [activeLocale, setActiveLocale] = useState('te');
+  const [showTranslations, setShowTranslations] = useState(false);
+
+  const selectedDestination = useMemo(
+    () => destinations.find((d) => d.id === selectedDestinationId) ?? destinations[0],
+    [destinations, selectedDestinationId],
+  );
+
+  const [draft, setDraft] = useState<AttractionDraft>(() => makeEmptyDraft(selectedDestination));
+
+  const filteredDestOptions = useMemo(() => {
+    const q = destSearch.trim().toLowerCase();
+    if (!q) return destinations.slice(0, 60);
+    return destinations
+      .filter(
+        (d) =>
+          d.name.toLowerCase().includes(q) ||
+          d.city.toLowerCase().includes(q) ||
+          d.state.toLowerCase().includes(q),
+      )
+      .slice(0, 60);
+  }, [destinations, destSearch]);
+
+  const linkedAttractions = useMemo(() => {
+    if (!selectedDestination) return [];
+    return filterVisibleAttractions(attractions, selectedDestination.id, true);
+  }, [attractions, selectedDestination]);
+
+  const openNewForm = () => {
+    setEditingId(null);
+    setDraft(makeEmptyDraft(selectedDestination));
+    setLocationPickedExplicitly(false);
+    setShowTranslations(false);
+    setFeedback(null);
+    setFormOpen(true);
+  };
+
+  const openEditForm = (attr: Attraction) => {
+    setEditingId(attr.id);
+    setDraft({
+      id: attr.id,
+      name: attr.name,
+      category: attr.category,
+      shortDescription: attr.shortDescription,
+      description: attr.description,
+      country: attr.country,
+      state: attr.state,
+      district: attr.district ?? '',
+      city: attr.city,
+      locationName: attr.locationName,
+      latitude: attr.latitude,
+      longitude: attr.longitude,
+      placeId: attr.placeId ?? '',
+      imageUrl: attr.imageUrl ?? '',
+      galleryText: (attr.galleryUrls ?? []).join('\n'),
+      bestVisitingTime: attr.bestVisitingTime ?? '',
+      entryFeeNote: attr.entryFeeNote ?? '',
+      visitingNote: attr.visitingNote ?? '',
+      status: attr.status,
+      translations: attr.translations ? { ...attr.translations } : {},
+    });
+    setLocationPickedExplicitly(true);
+    setShowTranslations(Boolean(attr.translations && Object.keys(attr.translations).length > 0));
+    setFeedback(null);
+    setFormOpen(true);
+  };
+
+  const handleLocationPick = (picked: PickedLocation) => {
+    setLocationPickedExplicitly(true);
+    setDraft((prev) => ({
+      ...prev,
+      locationName: picked.formattedAddress || picked.placeName,
+      city: picked.city || prev.city,
+      district: picked.district || prev.district,
+      state: picked.state || prev.state,
+      country: picked.country || prev.country,
+      latitude: picked.latitude,
+      longitude: picked.longitude,
+      placeId: picked.placeId || prev.placeId,
+    }));
+  };
+
+  const handleSave = async (e: FormEvent, addAnotherAfter = false) => {
+    e.preventDefault();
+    if (!selectedDestination) return;
+    setFeedback(null);
+
+    if (draft.name.trim().length < 2) {
+      setFeedback({ type: 'err', text: td('Attraction name must be at least 2 characters.') });
+      return;
+    }
+    if (!draft.shortDescription.trim()) {
+      setFeedback({ type: 'err', text: td('Add a short description for this attraction.') });
+      return;
+    }
+    if (!validateGlobalCoordinates(draft.latitude, draft.longitude)) {
+      setFeedback({ type: 'err', text: td('Select a valid geographic location on the map.') });
+      return;
+    }
+    if (draft.imageUrl.trim() && !isSafeImageAssetUrl(draft.imageUrl.trim())) {
+      setFeedback({
+        type: 'err',
+        text: td('Image URL must start with https:// or /. Raw base64 uploads are not stored in Firestore.'),
+      });
+      return;
+    }
+
+    const galleryUrls = draft.galleryText
+      .split(/\n|,/)
+      .map((s) => s.trim())
+      .filter((u) => isSafeImageAssetUrl(u))
+      .slice(0, 12);
+
+    const isNew = editingId === null;
+    const id = editingId ?? `${slugifySafeId(selectedDestination.id, 'dest')}-${slugifySafeId(draft.name, 'attr')}-${Date.now().toString().slice(-4)}`;
+    const existingItem = editingId ? attractions.find((a) => a.id === editingId) : undefined;
+
+    const record: Attraction = {
+      id,
+      parentDestinationId: selectedDestination.id,
+      name: draft.name.trim(),
+      category: draft.category,
+      shortDescription: draft.shortDescription.trim(),
+      description: draft.description.trim() || draft.shortDescription.trim(),
+      country: draft.country.trim() || selectedDestination.country || 'India',
+      state: draft.state.trim() || selectedDestination.state || 'Unknown',
+      district: draft.district.trim(),
+      city: draft.city.trim() || draft.locationName.trim() || selectedDestination.city,
+      locationName: draft.locationName.trim() || draft.city.trim() || draft.name.trim(),
+      latitude: Number(draft.latitude),
+      longitude: Number(draft.longitude),
+      placeId: draft.placeId.trim(),
+      imageUrl: draft.imageUrl.trim() || undefined,
+      galleryUrls,
+      bestVisitingTime: draft.bestVisitingTime.trim(),
+      entryFeeNote: draft.entryFeeNote.trim(),
+      visitingNote: draft.visitingNote.trim(),
+      displayOrder: existingItem ? existingItem.displayOrder : linkedAttractions.length,
+      status: draft.status,
+      translations: Object.fromEntries(
+        Object.entries(draft.translations).filter(([, val]) =>
+          Boolean(val.name?.trim() || val.shortDescription?.trim() || val.description?.trim() || val.locationName?.trim()),
+        ),
+      ),
+    };
+
+    setSaving(true);
+    const result = await saveAttractionAdmin(record, adminUid, isNew);
+    setSaving(false);
+
+    if (!result.ok || !result.saved) {
+      setFeedback({ type: 'err', text: result.error ?? td('Could not save attraction.') });
+      return;
+    }
+
+    const updatedList = isNew
+      ? [...attractions, result.saved]
+      : attractions.map((a) => (a.id === result.saved!.id ? result.saved! : a));
+    onAttractionsChange(updatedList);
+
+    if (addAnotherAfter) {
+      setEditingId(null);
+      setDraft(makeEmptyDraft(selectedDestination));
+      setLocationPickedExplicitly(false);
+      setFeedback({ type: 'ok', text: `${td('Saved')} "${record.name}". ${td('Ready to add the next attraction.')}` });
+    } else {
+      setFormOpen(false);
+      setFeedback({ type: 'ok', text: `${td('Saved attraction')} "${record.name}".` });
+    }
+  };
+
+  const handleToggleStatus = async (attr: Attraction) => {
+    const nextStatus: ContentStatus = attr.status === 'published' ? 'draft' : 'published';
+    const result = await saveAttractionAdmin({ ...attr, status: nextStatus }, adminUid, false);
+    if (result.ok && result.saved) {
+      onAttractionsChange(attractions.map((a) => (a.id === attr.id ? result.saved! : a)));
+      setFeedback({
+        type: 'ok',
+        text: `${attr.name}: ${nextStatus === 'published' ? td('Published') : td('Moved to draft')}.`,
+      });
+    } else {
+      setFeedback({ type: 'err', text: result.error ?? td('Status update failed.') });
+    }
+  };
+
+  const handleDelete = async (attr: Attraction) => {
+    const result = await deleteAttractionAdmin(attr.id);
+    if (result.ok) {
+      onAttractionsChange(attractions.filter((a) => a.id !== attr.id));
+      setFeedback({ type: 'ok', text: `${td('Deleted')} "${attr.name}".` });
+    } else {
+      setFeedback({ type: 'err', text: result.error ?? td('Delete failed.') });
+    }
+  };
+
+  const handleReorder = async (attrId: string, direction: 'up' | 'down') => {
+    if (!selectedDestination) return;
+    const reordered = reorderAttractions(linkedAttractions, attrId, direction);
+    const reorderedMap = new Map(reordered.map((r) => [r.id, r]));
+    onAttractionsChange(attractions.map((a) => reorderedMap.get(a.id) ?? a));
+    const res = await persistAttractionOrdersAdmin(reordered, adminUid);
+    if (!res.ok) {
+      setFeedback({ type: 'err', text: res.error ?? td('Failed to persist display order.') });
+    }
+  };
+
+  const updateTranslationField = (field: keyof LocalizedPlaceText, value: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      translations: {
+        ...prev.translations,
+        [activeLocale]: {
+          ...prev.translations[activeLocale],
+          [field]: value,
+        },
+      },
+    }));
+  };
+
+  const currentLocaleData = draft.translations[activeLocale] ?? {};
+
+  return (
+    <div className="space-y-6">
+      {/* Main Destination Selector */}
+      <div className="rounded-xl border border-line bg-surface p-5">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              {td('Filter main destinations')}
+            </label>
+            <input
+              type="text"
+              value={destSearch}
+              onChange={(e) => setDestSearch(e.target.value)}
+              placeholder={td('Type Tirupati, Hyderabad, Goa, Araku...')}
+              className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              {td('Active main destination')}
+            </label>
+            <select
+              value={selectedDestination?.id ?? ''}
+              onChange={(e) => {
+                onSelectDestinationId(e.target.value);
+                setFormOpen(false);
+                setFeedback(null);
+              }}
+              className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+            >
+              {filteredDestOptions.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} — {d.city}, {d.state}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {selectedDestination && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+            <div className="text-xs text-ink-muted">
+              <span className="font-semibold text-ink">{selectedDestination.name}</span> ·{' '}
+              {selectedDestination.city}, {selectedDestination.state} ·{' '}
+              <span className="font-mono tabular-nums">
+                {selectedDestination.latitude.toFixed(4)}°, {selectedDestination.longitude.toFixed(4)}°
+              </span>{' '}
+              · {linkedAttractions.length} {td('linked attractions')}
+            </div>
+            <button
+              type="button"
+              onClick={openNewForm}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-medium text-white hover:bg-accent-hover"
+            >
+              <Plus className="h-4 w-4" />
+              {td('Add Key Attraction')}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {feedback && (
+        <div
+          className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-medium ${
+            feedback.type === 'ok'
+              ? 'border-emerald-300/70 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-200'
+              : 'border-rose-300/70 bg-rose-50 text-rose-900 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200'
+          }`}
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
+      {/* Add / Edit Attraction Form */}
+      {formOpen && selectedDestination && (
+        <form
+          onSubmit={(e) => void handleSave(e, false)}
+          className="space-y-5 rounded-xl border border-gold/40 bg-surface p-6"
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+            <div>
+              <h3 className="font-display text-lg font-semibold text-ink">
+                {editingId ? td('Edit Key Attraction') : td('Add Key Attraction')}
+              </h3>
+              <p className="text-xs text-ink-muted">
+                {td('Linked to')} <span className="font-medium text-ink">{selectedDestination.name}</span>.{' '}
+                {td('Each attraction keeps its own distinct location and coordinates.')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFormOpen(false)}
+              aria-label={td('Close form')}
+              className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Attraction name')} *
+              </label>
+              <input
+                type="text"
+                required
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                placeholder={td('e.g., Sri Venkateswara Temple')}
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Attraction category')}
+              </label>
+              <select
+                value={draft.category}
+                onChange={(e) => setDraft({ ...draft, category: e.target.value as DestinationCategoryId })}
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+              >
+                {DESTINATION_CATEGORIES.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {td(cat.label)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Short description')} *
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={300}
+                value={draft.shortDescription}
+                onChange={(e) => setDraft({ ...draft, shortDescription: e.target.value })}
+                placeholder={td('Concise highlight shown on attraction cards')}
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Full description')}
+              </label>
+              <textarea
+                rows={3}
+                value={draft.description}
+                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                placeholder={td('Detailed overview, history, and visitor highlights')}
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Individual Attraction Location Picker */}
+          <div>
+            {!locationPickedExplicitly && (
+              <p className="mb-2 text-xs font-medium text-amber-700 dark:text-amber-300">
+                {td('Tip: Search the exact locality for this attraction (e.g., Tirumala, Tiruchanur, Chandragiri) so its coordinates differ from the main city center.')}
+              </p>
+            )}
+            <LocationPickerMap
+              label="Attraction exact location & pin"
+              value={{
+                placeName: draft.locationName,
+                city: draft.city,
+                district: draft.district,
+                state: draft.state,
+                country: draft.country,
+                latitude: draft.latitude,
+                longitude: draft.longitude,
+                placeId: draft.placeId,
+              }}
+              catalog={destinations}
+              onChange={handleLocationPick}
+              heightClass="h-56"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Locality / City')}
+              </label>
+              <input
+                type="text"
+                value={draft.city}
+                onChange={(e) => setDraft({ ...draft, city: e.target.value })}
+                placeholder={td('e.g., Tirumala')}
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Best visiting time')}
+              </label>
+              <input
+                type="text"
+                value={draft.bestVisitingTime}
+                onChange={(e) => setDraft({ ...draft, bestVisitingTime: e.target.value })}
+                placeholder={td('e.g., Early morning 5–8 AM')}
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Entry fee note')}
+              </label>
+              <input
+                type="text"
+                value={draft.entryFeeNote}
+                onChange={(e) => setDraft({ ...draft, entryFeeNote: e.target.value })}
+                placeholder={td('e.g., Free darshan; special tickets vary')}
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Main photograph URL (https:// or /assets/...)')}
+              </label>
+              <input
+                type="text"
+                value={draft.imageUrl}
+                onChange={(e) => setDraft({ ...draft, imageUrl: e.target.value })}
+                placeholder="https://..."
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+              />
+              {draft.imageUrl && isSafeImageAssetUrl(draft.imageUrl) && (
+                <div className="mt-2 h-24 w-40 overflow-hidden rounded-lg border border-line">
+                  <img src={draft.imageUrl} alt={draft.name} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                </div>
+              )}
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Additional gallery URLs (one per line)')}
+              </label>
+              <textarea
+                rows={3}
+                value={draft.galleryText}
+                onChange={(e) => setDraft({ ...draft, galleryText: e.target.value })}
+                placeholder="https://..."
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Visiting information & etiquette')}
+              </label>
+              <input
+                type="text"
+                value={draft.visitingNote}
+                onChange={(e) => setDraft({ ...draft, visitingNote: e.target.value })}
+                placeholder={td('Dress code, timings, parking, or permit guidance')}
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-muted">
+                {td('Publication status')}
+              </label>
+              <select
+                value={draft.status}
+                onChange={(e) => setDraft({ ...draft, status: e.target.value as ContentStatus })}
+                className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
+              >
+                <option value="published">{td('Published (visible to visitors)')}</option>
+                <option value="draft">{td('Draft (admin only)')}</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Optional Multilingual Content Overrides */}
+          <div className="rounded-lg border border-line bg-surface-muted/40 p-3.5">
+            <button
+              type="button"
+              onClick={() => setShowTranslations((prev) => !prev)}
+              className="flex w-full items-center justify-between text-xs font-semibold text-ink"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Globe2 className="h-4 w-4 text-accent-text" />
+                {td('Verified multilingual translations (optional)')}
+              </span>
+              <span className="text-ink-subtle">{showTranslations ? td('Hide') : td('Expand')}</span>
+            </button>
+            {showTranslations && (
+              <div className="mt-3 space-y-3 border-t border-line pt-3">
+                <select
+                  value={activeLocale}
+                  onChange={(e) => setActiveLocale(e.target.value)}
+                  className="rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs text-ink"
+                >
+                  {QUICK_LOCALES.map((loc) => (
+                    <option key={loc.code} value={loc.code}>
+                      {loc.label}
+                    </option>
+                  ))}
+                </select>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={currentLocaleData.name ?? ''}
+                    onChange={(e) => updateTranslationField('name', e.target.value)}
+                    placeholder={`${td('Localized name')} (${activeLocale})`}
+                    className="rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink"
+                  />
+                  <input
+                    type="text"
+                    value={currentLocaleData.locationName ?? ''}
+                    onChange={(e) => updateTranslationField('locationName', e.target.value)}
+                    placeholder={`${td('Localized location')} (${activeLocale})`}
+                    className="rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink"
+                  />
+                  <input
+                    type="text"
+                    value={currentLocaleData.shortDescription ?? ''}
+                    onChange={(e) => updateTranslationField('shortDescription', e.target.value)}
+                    placeholder={`${td('Localized short description')} (${activeLocale})`}
+                    className="rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink sm:col-span-2"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
+            <button
+              type="button"
+              onClick={() => setFormOpen(false)}
+              className="rounded-lg border border-line bg-surface px-4 py-2 text-xs font-medium text-ink hover:bg-surface-muted"
+            >
+              {td('Cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={(e) => void handleSave(e, true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-accent bg-surface px-4 py-2 text-xs font-medium text-accent-text hover:bg-accent-soft disabled:opacity-60"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {td('Save & Add Another Attraction')}
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-accent px-5 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+            >
+              {saving ? td('Saving...') : editingId ? td('Save Changes') : td('Save Attraction')}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Linked Attractions List */}
+      <div className="rounded-xl border border-line bg-surface">
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <h3 className="font-display text-base font-semibold text-ink">
+            {td('Linked key attractions')} ({linkedAttractions.length})
+          </h3>
+          <span className="text-xs text-ink-subtle">
+            {td('Displayed in order on the destination detail page.')}
+          </span>
+        </div>
+
+        {linkedAttractions.length === 0 ? (
+          <div className="p-8 text-center">
+            <MapPin className="mx-auto h-7 w-7 text-ink-subtle" />
+            <p className="mt-2 text-sm font-medium text-ink">
+              {td('No structured attractions linked yet.')}
+            </p>
+            <p className="mt-1 text-xs text-ink-muted">
+              {td('Add attractions like temples, viewpoints, beaches, museums, or monuments with their own exact coordinates.')}
+            </p>
+            <button
+              type="button"
+              onClick={openNewForm}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-medium text-white hover:bg-accent-hover"
+            >
+              <Plus className="h-4 w-4" />
+              {td('Add First Attraction')}
+            </button>
+          </div>
+        ) : (
+          <ul className="divide-y divide-line">
+            {linkedAttractions.map((attr, idx) => (
+              <li key={attr.id} className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex h-16 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-surface-muted">
+                    {attr.imageUrl ? (
+                      <img src={attr.imageUrl} alt={attr.name} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                    ) : (
+                      <ImageIcon className="h-5 w-5 text-ink-subtle" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-gold">#{idx + 1}</span>
+                      <span className="truncate font-display text-sm font-semibold text-ink">{attr.name}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                          attr.status === 'published'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {attr.status}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 line-clamp-1 text-xs text-ink-muted">
+                      {getCategoryLabel(attr.category)} · {attr.locationName || attr.city}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11px] text-ink-subtle tabular-nums">
+                      {attr.latitude.toFixed(5)}°, {attr.longitude.toFixed(5)}°
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => void handleReorder(attr.id, 'up')}
+                    aria-label={td('Move up')}
+                    className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-40"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === linkedAttractions.length - 1}
+                    onClick={() => void handleReorder(attr.id, 'down')}
+                    aria-label={td('Move down')}
+                    className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-40"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleStatus(attr)}
+                    aria-label={attr.status === 'published' ? td('Move to draft') : td('Publish')}
+                    className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink"
+                  >
+                    {attr.status === 'published' ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditForm(attr)}
+                    aria-label={td('Edit')}
+                    className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(attr)}
+                    aria-label={td('Delete')}
+                    className="rounded-lg border border-line p-2 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

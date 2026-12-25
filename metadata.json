@@ -1,0 +1,6 @@
+{
+  "name": "TravelMate AI",
+  "description": "Discover destinations across India in high-definition photography and plan personalised trips with AI assistance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
