@@ -853,16 +853,20 @@ create policy place_suggestions_admin_delete on public.place_suggestions for del
 -- -----------------------------------------------------------------------------
 -- 6. Grants, Realtime & Schema Reload
 -- -----------------------------------------------------------------------------
+-- NOTE: Firebase ID tokens do not include `"role": "authenticated"` by default,
+-- so Supabase PostgREST executes verified Firebase requests under the `anon`
+-- role with `auth.jwt()` populated. All 19 tables have strict RLS enabled
+-- requiring `public.firebase_uid()`, `public.is_email_verified()`, or
+-- `public.is_admin()`, so unauthenticated requests (firebase_uid IS NULL)
+-- remain completely blocked by RLS.
 
 grant usage on schema public to anon, authenticated;
-grant select on public.destinations, public.attractions, public.polls, public.poll_votes to anon, authenticated;
-grant insert on public.place_suggestions to anon, authenticated;
-grant select, insert, update, delete on all tables in schema public to authenticated;
-grant execute on function public.join_trip_by_code(text, text) to authenticated;
+grant select, insert, update, delete on all tables in schema public to anon, authenticated;
+grant execute on function public.join_trip_by_code(text, text) to anon, authenticated;
 grant execute on function public.firebase_uid() to anon, authenticated;
 grant execute on function public.is_admin() to anon, authenticated;
 grant execute on function public.is_email_verified() to anon, authenticated;
-grant execute on function public.is_trip_member(text) to authenticated;
+grant execute on function public.is_trip_member(text) to anon, authenticated;
 
 do $$
 declare
