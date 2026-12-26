@@ -173,7 +173,7 @@ interface AppStateValue {
   signUpWithEmail: (name: string, email: string, password: string) => Promise<boolean>;
   sendPasswordReset: (email: string) => Promise<boolean>;
   resendVerificationEmail: () => Promise<boolean>;
-  reloadUserSession: () => Promise<{ emailVerified: boolean; phoneVerified: boolean }>;
+  reloadUserSession: () => Promise<{ emailVerified: boolean }>;
   signOutUser: () => Promise<void>;
   clearAuthError: () => void;
   authModalOpen: boolean;
@@ -565,9 +565,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             return '';
           }
         })();
+        const storedContactEmail = (() => {
+          try {
+            return localStorage.getItem(`tm_contact_email_${uid}`) || '';
+          } catch {
+            return '';
+          }
+        })();
         const resolvedPhoto = storedAvatar || fbUser.photoURL || undefined;
-        const resolvedPhone = fbUser.phoneNumber || storedPhone || '';
-        const phoneVerified = Boolean(fbUser.phoneNumber);
+        const resolvedPhone = storedPhone || fbUser.phoneNumber || '';
 
         if (userRow) {
           setProfile({
@@ -576,7 +582,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             email: fbUser.email ?? '',
             photoUrl: resolvedPhoto,
             phone: resolvedPhone,
-            phoneVerified,
+            contactEmail: storedContactEmail,
             homeCity: typeof userRow.home_city === 'string' ? userRow.home_city : 'Hyderabad',
             preferredStyle:
               userRow.preferred_style === 'Cultural' ||
@@ -609,7 +615,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             email: fbUser.email ?? '',
             photoUrl: resolvedPhoto,
             phone: resolvedPhone,
-            phoneVerified,
+            contactEmail: storedContactEmail,
             homeCity: validProfile.homeCity,
             preferredStyle: validProfile.preferredStyle,
             role: adminFlag ? 'admin' : 'user',
@@ -623,7 +629,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             email: fbUser.email ?? '',
             photoUrl: resolvedPhoto,
             phone: resolvedPhone,
-            phoneVerified,
+            contactEmail: storedContactEmail,
             homeCity: 'Hyderabad',
             preferredStyle: 'Balanced',
             role: adminFlag ? 'admin' : 'user',
@@ -878,31 +884,24 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const reloadUserSession = useCallback(async (): Promise<{
     emailVerified: boolean;
-    phoneVerified: boolean;
   }> => {
     const current = auth.currentUser;
-    if (!current) return { emailVerified: false, phoneVerified: false };
+    if (!current) return { emailVerified: false };
     try {
       await current.reload();
       await current.getIdToken(true);
       const emailVerified = Boolean(current.emailVerified);
-      const phoneVerified = Boolean(current.phoneNumber);
       setUser({ ...current } as User);
       setProfile((prev) => ({
         ...prev,
         emailVerified,
-        phoneVerified,
-        phone: current.phoneNumber || prev.phone || '',
       }));
       if (emailVerified) {
         await verifyAdminSession();
       }
-      return { emailVerified, phoneVerified };
+      return { emailVerified };
     } catch {
-      return {
-        emailVerified: Boolean(current.emailVerified),
-        phoneVerified: Boolean(current.phoneNumber),
-      };
+      return { emailVerified: Boolean(current.emailVerified) };
     }
   }, [verifyAdminSession]);
 
@@ -1349,6 +1348,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             localStorage.setItem(`tm_phone_${user.uid}`, next.phone.trim());
           } else {
             localStorage.removeItem(`tm_phone_${user.uid}`);
+          }
+        }
+        if (next.contactEmail !== undefined) {
+          if (next.contactEmail.trim()) {
+            localStorage.setItem(`tm_contact_email_${user.uid}`, next.contactEmail.trim().toLowerCase());
+          } else {
+            localStorage.removeItem(`tm_contact_email_${user.uid}`);
           }
         }
       } catch {

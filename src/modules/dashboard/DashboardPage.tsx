@@ -70,15 +70,13 @@ export function DashboardPage() {
   const [homeCityInput, setHomeCityInput] = useState(profile.homeCity);
   const [styleInput, setStyleInput] = useState(profile.preferredStyle);
   const [photoInput, setPhotoInput] = useState(profile.photoUrl ?? '');
-  const [phoneInput, setPhoneInput] = useState(profile.phone ?? '');
 
   useEffect(() => {
     setNameInput(profile.name);
     setHomeCityInput(profile.homeCity);
     setStyleInput(profile.preferredStyle);
     setPhotoInput(profile.photoUrl ?? '');
-    setPhoneInput(profile.phone ?? '');
-  }, [profile.name, profile.homeCity, profile.preferredStyle, profile.photoUrl, profile.phone]);
+  }, [profile.name, profile.homeCity, profile.preferredStyle, profile.photoUrl]);
 
   const handlePhotoFileSelected = (file: File | undefined) => {
     if (!file) return;
@@ -765,7 +763,6 @@ export function DashboardPage() {
                 homeCity: homeCityInput.trim() || 'Hyderabad',
                 preferredStyle: styleInput,
                 photoUrl: photoInput.trim(),
-                phone: phoneInput.trim(),
               });
               showNotice(user ? td('Profile saved to your account.') : td('Preferences saved locally.'));
             }}
@@ -932,11 +929,7 @@ export function DashboardPage() {
               </select>
             </div>
 
-            <ProfileVerificationSection
-              phoneValue={phoneInput}
-              onPhoneChange={setPhoneInput}
-              onNotice={showNotice}
-            />
+            <ProfileVerificationSection onNotice={showNotice} />
 
             <button
               type="submit"

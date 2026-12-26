@@ -1,88 +1,57 @@
-import { useEffect, useRef, useState } from 'react';
-import {
-  linkWithPhoneNumber,
-  RecaptchaVerifier,
-  type ConfirmationResult,
-} from 'firebase/auth';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Loader2,
   Mail,
+  Pencil,
   Phone,
+  Plus,
   RefreshCw,
   ShieldCheck,
+  Trash2,
+  X,
 } from 'lucide-react';
-import { auth } from '../../lib/firebase';
 import { useAppState } from '../../modules/auth/AuthContext';
 import { useLanguage } from '../../modules/i18n/LanguageContext';
 
 interface ProfileVerificationSectionProps {
-  phoneValue: string;
-  onPhoneChange: (next: string) => void;
   onNotice: (msg: string) => void;
 }
 
-function mapPhoneError(err: unknown): string {
-  const code = (err as { code?: string })?.code ?? '';
-  switch (code) {
-    case 'auth/operation-not-allowed':
-      return 'Phone verification is not enabled yet in Firebase Console (Authentication → Sign-in method → Phone).';
-    case 'auth/billing-not-enabled':
-      return 'Live SMS OTP requires Firebase Blaze billing (or add test phone numbers in Firebase Console for free testing).';
-    case 'auth/invalid-phone-number':
-      return 'Enter a valid phone number including country code (e.g. +919876543210).';
-    case 'auth/too-many-requests':
-      return 'Too many OTP attempts. Please wait a bit before trying again.';
-    case 'auth/invalid-verification-code':
-      return 'Incorrect 6-digit OTP code. Please check and try again.';
-    case 'auth/code-expired':
-      return 'This OTP has expired. Please request a new code.';
-    case 'auth/credential-already-in-use':
-    case 'auth/phone-number-already-exists':
-      return 'This phone number is already linked to another account.';
-    case 'auth/provider-already-linked':
-      return 'A phone number is already verified on this account.';
-    default:
-      return err instanceof Error ? err.message : 'Unable to complete phone verification right now.';
-  }
-}
-
-export function ProfileVerificationSection({
-  phoneValue,
-  onPhoneChange,
-  onNotice,
-}: ProfileVerificationSectionProps) {
-  const { user, profile, resendVerificationEmail, reloadUserSession } = useAppState();
+export function ProfileVerificationSection({ onNotice }: ProfileVerificationSectionProps) {
+  const { user, profile, updateProfile, resendVerificationEmail, reloadUserSession } = useAppState();
   const { td } = useLanguage();
 
+  // Email verification state (primary login email)
   const [emailBusy, setEmailBusy] = useState(false);
   const [refreshBusy, setRefreshBusy] = useState(false);
   const [emailMsg, setEmailMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const [phoneBusy, setPhoneBusy] = useState(false);
-  const [otpInput, setOtpInput] = useState('');
-  const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null);
-  const [phoneMsg, setPhoneMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
-  const recaptchaContainerRef = useRef<HTMLDivElement>(null);
+  // Saved Phone Number (Add / Edit / Delete — no OTP verification)
+  const savedPhone = (profile.phone ?? '').trim();
+  const [editingPhone, setEditingPhone] = useState(false);
+  const [phoneDraft, setPhoneDraft] = useState(savedPhone);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+
+  // Saved Contact Gmail / Email (Add / Edit / Delete)
+  const savedContactEmail = (profile.contactEmail ?? '').trim();
+  const [editingGmail, setEditingGmail] = useState(false);
+  const [gmailDraft, setGmailDraft] = useState(savedContactEmail);
+  const [gmailError, setGmailError] = useState<string | null>(null);
 
   useEffect(() => {
-    return () => {
-      try {
-        recaptchaRef.current?.clear();
-      } catch {
-        // ignore cleanup error
-      }
-      recaptchaRef.current = null;
-    };
-  }, []);
+    setPhoneDraft(savedPhone);
+  }, [savedPhone]);
+
+  useEffect(() => {
+    setGmailDraft(savedContactEmail);
+  }, [savedContactEmail]);
 
   if (!user) return null;
 
   const isEmailVerified = Boolean(user.emailVerified);
-  const verifiedPhone = auth.currentUser?.phoneNumber || (profile.phoneVerified ? profile.phone : '');
-  const isPhoneVerified = Boolean(verifiedPhone);
 
   const handleSendEmailVerification = async () => {
     setEmailBusy(true);
@@ -109,66 +78,52 @@ export function ProfileVerificationSection({
     }
   };
 
-  const handleSendOtp = async () => {
-    if (!auth.currentUser) return;
-    setPhoneMsg(null);
-    const cleanPhone = phoneValue.replace(/\s+/g, '');
-    if (!/^\+[1-9]\d{7,14}$/.test(cleanPhone)) {
-      setPhoneMsg({
-        type: 'err',
-        text: td('Enter phone number with country code, e.g. +919876543210.'),
-      });
+  const handleSavePhone = () => {
+    const clean = phoneDraft.trim();
+    if (!clean) {
+      setPhoneError(td('Please enter a phone number.'));
       return;
     }
-
-    setPhoneBusy(true);
-    try {
-      if (!recaptchaRef.current && recaptchaContainerRef.current) {
-        recaptchaRef.current = new RecaptchaVerifier(auth, recaptchaContainerRef.current, {
-          size: 'invisible',
-        });
-      }
-      if (!recaptchaRef.current) {
-        throw new Error('Could not initialize security check.');
-      }
-      const result = await linkWithPhoneNumber(auth.currentUser, cleanPhone, recaptchaRef.current);
-      setConfirmation(result);
-      setOtpInput('');
-      setPhoneMsg({ type: 'ok', text: `${td('OTP sent to')} ${cleanPhone}.` });
-    } catch (err) {
-      try {
-        recaptchaRef.current?.clear();
-      } catch {
-        // ignore
-      }
-      recaptchaRef.current = null;
-      setPhoneMsg({ type: 'err', text: td(mapPhoneError(err)) });
-    } finally {
-      setPhoneBusy(false);
+    if (!/^[+\d\s\-()]{7,20}$/.test(clean)) {
+      setPhoneError(td('Enter a valid phone number (7–20 digits, optional + country code).'));
+      return;
     }
+    setPhoneError(null);
+    updateProfile({ phone: clean });
+    setEditingPhone(false);
+    onNotice(savedPhone ? td('Phone number updated.') : td('Phone number added.'));
   };
 
-  const handleConfirmOtp = async () => {
-    if (!confirmation) return;
-    const code = otpInput.trim();
-    if (!/^\d{6}$/.test(code)) {
-      setPhoneMsg({ type: 'err', text: td('Enter the 6-digit OTP code.') });
+  const handleDeletePhone = () => {
+    updateProfile({ phone: '' });
+    setPhoneDraft('');
+    setEditingPhone(false);
+    setPhoneError(null);
+    onNotice(td('Phone number removed.'));
+  };
+
+  const handleSaveGmail = () => {
+    const clean = gmailDraft.trim().toLowerCase();
+    if (!clean) {
+      setGmailError(td('Please enter a Gmail or email address.'));
       return;
     }
-    setPhoneBusy(true);
-    setPhoneMsg(null);
-    try {
-      await confirmation.confirm(code);
-      await reloadUserSession();
-      setConfirmation(null);
-      setOtpInput('');
-      setPhoneMsg({ type: 'ok', text: td('Phone number verified and linked to your account!') });
-      onNotice(td('Phone number verified.'));
-    } catch (err) {
-      setPhoneMsg({ type: 'err', text: td(mapPhoneError(err)) });
-    } finally {
-      setPhoneBusy(false);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      setGmailError(td('Enter a valid email address (e.g. name@gmail.com).'));
+      return;
     }
+    setGmailError(null);
+    updateProfile({ contactEmail: clean });
+    setEditingGmail(false);
+    onNotice(savedContactEmail ? td('Gmail address updated.') : td('Gmail address added.'));
+  };
+
+  const handleDeleteGmail = () => {
+    updateProfile({ contactEmail: '' });
+    setGmailDraft('');
+    setEditingGmail(false);
+    setGmailError(null);
+    onNotice(td('Gmail address removed.'));
   };
 
   return (
@@ -176,16 +131,19 @@ export function ProfileVerificationSection({
       <div className="flex items-center gap-2">
         <ShieldCheck className="h-4 w-4 text-accent-text" />
         <h3 className="font-display text-sm font-semibold text-ink">
-          {td('Email & Phone Verification')}
+          {td('Email, Gmail & Phone Details')}
         </h3>
       </div>
 
-      {/* Email Verification */}
+      {/* Primary Account Email & Verification */}
       <div className="space-y-2.5 rounded-lg border border-line bg-surface p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <Mail className="h-4 w-4 shrink-0 text-ink-subtle" />
-            <span className="truncate text-xs font-medium text-ink">{user.email || td('No email')}</span>
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-ink-subtle">{td('Account login email')}</p>
+              <p className="truncate text-xs font-medium text-ink">{user.email || td('No email')}</p>
+            </div>
           </div>
           {isEmailVerified ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
@@ -236,83 +194,178 @@ export function ProfileVerificationSection({
         )}
       </div>
 
-      {/* Phone Number & OTP Verification */}
+      {/* Contact Gmail (Add / Edit / Delete) */}
+      <div className="space-y-2.5 rounded-lg border border-line bg-surface p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Mail className="h-4 w-4 shrink-0 text-ink-subtle" />
+            <span className="text-xs font-medium text-ink">{td('Contact Gmail')}</span>
+          </div>
+          {!savedContactEmail && !editingGmail && (
+            <button
+              type="button"
+              onClick={() => {
+                setGmailDraft('');
+                setGmailError(null);
+                setEditingGmail(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent-hover"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{td('Add Gmail')}</span>
+            </button>
+          )}
+        </div>
+
+        {editingGmail ? (
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="email"
+                value={gmailDraft}
+                onChange={(e) => setGmailDraft(e.target.value)}
+                placeholder="name@gmail.com"
+                className="h-9 min-w-[200px] flex-1 rounded-lg border border-line bg-surface-muted px-3 text-xs text-ink placeholder:text-ink-subtle focus:border-accent focus:bg-surface focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleSaveGmail}
+                className="inline-flex h-9 items-center gap-1 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{td('Save')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGmailDraft(savedContactEmail);
+                  setGmailError(null);
+                  setEditingGmail(false);
+                }}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-line bg-surface-muted px-3 text-xs font-medium text-ink hover:bg-surface"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>{td('Cancel')}</span>
+              </button>
+            </div>
+            {gmailError && <p className="text-xs text-rose-700 dark:text-rose-300">{gmailError}</p>}
+          </div>
+        ) : savedContactEmail ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line/70 bg-canvas/50 px-3 py-2">
+            <span className="truncate text-xs font-medium text-ink">{savedContactEmail}</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setGmailDraft(savedContactEmail);
+                  setGmailError(null);
+                  setEditingGmail(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface-muted"
+              >
+                <Pencil className="h-3 w-3" />
+                <span>{td('Edit')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteGmail}
+                className="inline-flex items-center gap-1 rounded-md border border-rose-300/60 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>{td('Delete')}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-ink-subtle">{td('No contact Gmail added yet.')}</p>
+        )}
+      </div>
+
+      {/* Phone Number (Add / Edit / Delete — no OTP verification) */}
       <div className="space-y-2.5 rounded-lg border border-line bg-surface p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Phone className="h-4 w-4 shrink-0 text-ink-subtle" />
             <span className="text-xs font-medium text-ink">{td('Phone number')}</span>
           </div>
-          {isPhoneVerified ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-              <CheckCircle2 className="h-3 w-3" />
-              {td('Verified')}
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-2.5 py-0.5 text-[11px] font-medium text-ink-muted">
-              {td('Not verified')}
-            </span>
-          )}
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <input
-            type="tel"
-            value={isPhoneVerified ? verifiedPhone ?? phoneValue : phoneValue}
-            onChange={(e) => onPhoneChange(e.target.value)}
-            disabled={isPhoneVerified || phoneBusy}
-            placeholder="+919876543210"
-            className="h-9 min-w-[180px] flex-1 rounded-lg border border-line bg-surface-muted px-3 text-xs text-ink placeholder:text-ink-subtle focus:border-accent focus:bg-surface focus:outline-none disabled:opacity-75"
-          />
-          {!isPhoneVerified && (
+          {!savedPhone && !editingPhone && (
             <button
               type="button"
-              disabled={phoneBusy}
-              onClick={() => void handleSendOtp()}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+              onClick={() => {
+                setPhoneDraft('');
+                setPhoneError(null);
+                setEditingPhone(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent-hover"
             >
-              {phoneBusy && <Loader2 className="h-3 w-3 animate-spin" />}
-              <span>{confirmation ? td('Resend OTP') : td('Verify via OTP')}</span>
+              <Plus className="h-3.5 w-3.5" />
+              <span>{td('Add number')}</span>
             </button>
           )}
         </div>
 
-        {confirmation && !isPhoneVerified && (
-          <div className="flex flex-wrap gap-2 pt-1">
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              value={otpInput}
-              onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder={td('Enter 6-digit OTP')}
-              className="h-9 w-40 rounded-lg border border-line bg-surface-muted px-3 font-mono text-xs tracking-widest text-ink focus:border-accent focus:bg-surface focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={phoneBusy}
-              onClick={() => void handleConfirmOtp()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
-            >
-              {phoneBusy && <Loader2 className="h-3 w-3 animate-spin" />}
-              <span>{td('Confirm OTP')}</span>
-            </button>
+        {editingPhone ? (
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="tel"
+                value={phoneDraft}
+                onChange={(e) => setPhoneDraft(e.target.value)}
+                placeholder="+91 98765 43210"
+                className="h-9 min-w-[200px] flex-1 rounded-lg border border-line bg-surface-muted px-3 text-xs text-ink placeholder:text-ink-subtle focus:border-accent focus:bg-surface focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleSavePhone}
+                className="inline-flex h-9 items-center gap-1 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{td('Save')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhoneDraft(savedPhone);
+                  setPhoneError(null);
+                  setEditingPhone(false);
+                }}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-line bg-surface-muted px-3 text-xs font-medium text-ink hover:bg-surface"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>{td('Cancel')}</span>
+              </button>
+            </div>
+            {phoneError && <p className="text-xs text-rose-700 dark:text-rose-300">{phoneError}</p>}
           </div>
+        ) : savedPhone ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line/70 bg-canvas/50 px-3 py-2">
+            <span className="font-mono text-xs font-medium text-ink tabular-nums">{savedPhone}</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPhoneDraft(savedPhone);
+                  setPhoneError(null);
+                  setEditingPhone(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface-muted"
+              >
+                <Pencil className="h-3 w-3" />
+                <span>{td('Edit')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDeletePhone}
+                className="inline-flex items-center gap-1 rounded-md border border-rose-300/60 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>{td('Delete')}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-ink-subtle">{td('No phone number added yet.')}</p>
         )}
-
-        {phoneMsg && (
-          <p
-            className={`text-xs ${
-              phoneMsg.type === 'ok'
-                ? 'text-emerald-700 dark:text-emerald-300'
-                : 'text-amber-700 dark:text-amber-300'
-            }`}
-          >
-            {phoneMsg.text}
-          </p>
-        )}
-
-        <div ref={recaptchaContainerRef} />
       </div>
     </div>
   );
