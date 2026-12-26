@@ -3,7 +3,15 @@ import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const runtimeAuthDomain =
+  typeof window !== 'undefined' && window.location.hostname === 'travelmateai-seven.vercel.app'
+    ? 'travelmateai-seven.vercel.app'
+    : firebaseConfig.authDomain;
+
+const app = initializeApp({
+  ...firebaseConfig,
+  authDomain: runtimeAuthDomain,
+});
 
 // Pass the provisioned Firestore database ID explicitly — never rely on (default).
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
