@@ -565,14 +565,22 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             return '';
           }
         })();
+        const storedEmailOverride = (() => {
+          try {
+            return localStorage.getItem(`tm_email_${uid}`);
+          } catch {
+            return null;
+          }
+        })();
         const resolvedPhoto = storedAvatar || fbUser.photoURL || undefined;
         const resolvedPhone = storedPhone || fbUser.phoneNumber || '';
+        const resolvedEmail = storedEmailOverride !== null ? storedEmailOverride : (fbUser.email ?? '');
 
         if (userRow) {
           setProfile({
             uid,
             name: typeof userRow.display_name === 'string' ? userRow.display_name : fallbackDisplay,
-            email: fbUser.email ?? '',
+            email: resolvedEmail,
             photoUrl: resolvedPhoto,
             phone: resolvedPhone,
             homeCity: typeof userRow.home_city === 'string' ? userRow.home_city : 'Hyderabad',
@@ -604,7 +612,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           setProfile({
             uid,
             name: validProfile.displayName,
-            email: fbUser.email ?? '',
+            email: resolvedEmail,
             photoUrl: resolvedPhoto,
             phone: resolvedPhone,
             homeCity: validProfile.homeCity,
@@ -617,7 +625,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           setProfile({
             uid,
             name: fallbackDisplay,
-            email: fbUser.email ?? '',
+            email: resolvedEmail,
             photoUrl: resolvedPhoto,
             phone: resolvedPhone,
             homeCity: 'Hyderabad',
@@ -1339,6 +1347,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           } else {
             localStorage.removeItem(`tm_phone_${user.uid}`);
           }
+        }
+        if (next.email !== undefined) {
+          localStorage.setItem(`tm_email_${user.uid}`, next.email.trim());
         }
       } catch {
         // ignore storage errors

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   Camera,
+  CheckCircle2,
   Copy,
   FileDown,
   LogIn,
@@ -70,6 +71,8 @@ export function DashboardPage() {
   const [homeCityInput, setHomeCityInput] = useState(profile.homeCity);
   const [styleInput, setStyleInput] = useState(profile.preferredStyle);
   const [photoInput, setPhotoInput] = useState(profile.photoUrl ?? '');
+  const [profileSavedMsg, setProfileSavedMsg] = useState<string | null>(null);
+  const [profileErrorMsg, setProfileErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setNameInput(profile.name);
@@ -756,15 +759,31 @@ export function DashboardPage() {
       {tab === 'settings' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
+              setProfileErrorMsg(null);
+              const trimmedPhoto = photoInput.trim();
+              if (
+                trimmedPhoto &&
+                !trimmedPhoto.startsWith('https://') &&
+                !trimmedPhoto.startsWith('data:image/')
+              ) {
+                setProfileErrorMsg(td('Photo URL must start with https:// (or use Upload photo).'));
+                return;
+              }
               updateProfile({
                 name: nameInput.trim() || 'Guest Traveller',
                 homeCity: homeCityInput.trim() || 'Hyderabad',
                 preferredStyle: styleInput,
-                photoUrl: photoInput.trim(),
+                photoUrl: trimmedPhoto,
               });
-              showNotice(user ? td('Profile saved to your account.') : td('Preferences saved locally.'));
+              const msg = user
+                ? td('Profile saved successfully!')
+                : td('Preferences saved locally.');
+              setProfileSavedMsg(msg);
+              showNotice(msg);
+              window.setTimeout(() => setProfileSavedMsg(null), 4000);
             }}
             className="space-y-5 rounded-xl border border-line bg-surface p-6 lg:col-span-7"
           >
@@ -871,9 +890,13 @@ export function DashboardPage() {
                     )}
                   </div>
                   <input
-                    type="url"
+                    type="text"
+                    inputMode="url"
                     value={photoInput.startsWith('data:') ? '' : photoInput}
-                    onChange={(e) => setPhotoInput(e.target.value)}
+                    onChange={(e) => {
+                      setPhotoInput(e.target.value);
+                      setProfileErrorMsg(null);
+                    }}
                     placeholder={td('Or paste an https:// image URL (syncs across devices)')}
                     className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
                   />
@@ -931,12 +954,32 @@ export function DashboardPage() {
 
             <ProfileVerificationSection onNotice={showNotice} />
 
-            <button
-              type="submit"
-              className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white hover:bg-accent-hover"
-            >
-              {td('Save profile')}
-            </button>
+            {profileErrorMsg && (
+              <p
+                role="alert"
+                className="rounded-lg border border-rose-300/60 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+              >
+                {profileErrorMsg}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white hover:bg-accent-hover"
+              >
+                {td('Save profile')}
+              </button>
+              {profileSavedMsg && (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {profileSavedMsg}
+                </span>
+              )}
+            </div>
           </form>
 
           <div className="space-y-4 rounded-xl border border-line bg-surface p-6 lg:col-span-5 h-fit">
