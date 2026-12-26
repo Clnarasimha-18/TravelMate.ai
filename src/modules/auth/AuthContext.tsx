@@ -565,13 +565,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             return '';
           }
         })();
-        const storedContactEmail = (() => {
-          try {
-            return localStorage.getItem(`tm_contact_email_${uid}`) || '';
-          } catch {
-            return '';
-          }
-        })();
         const resolvedPhoto = storedAvatar || fbUser.photoURL || undefined;
         const resolvedPhone = storedPhone || fbUser.phoneNumber || '';
 
@@ -582,7 +575,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             email: fbUser.email ?? '',
             photoUrl: resolvedPhoto,
             phone: resolvedPhone,
-            contactEmail: storedContactEmail,
             homeCity: typeof userRow.home_city === 'string' ? userRow.home_city : 'Hyderabad',
             preferredStyle:
               userRow.preferred_style === 'Cultural' ||
@@ -615,7 +607,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             email: fbUser.email ?? '',
             photoUrl: resolvedPhoto,
             phone: resolvedPhone,
-            contactEmail: storedContactEmail,
             homeCity: validProfile.homeCity,
             preferredStyle: validProfile.preferredStyle,
             role: adminFlag ? 'admin' : 'user',
@@ -629,7 +620,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             email: fbUser.email ?? '',
             photoUrl: resolvedPhoto,
             phone: resolvedPhone,
-            contactEmail: storedContactEmail,
             homeCity: 'Hyderabad',
             preferredStyle: 'Balanced',
             role: adminFlag ? 'admin' : 'user',
@@ -1348,13 +1338,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             localStorage.setItem(`tm_phone_${user.uid}`, next.phone.trim());
           } else {
             localStorage.removeItem(`tm_phone_${user.uid}`);
-          }
-        }
-        if (next.contactEmail !== undefined) {
-          if (next.contactEmail.trim()) {
-            localStorage.setItem(`tm_contact_email_${user.uid}`, next.contactEmail.trim().toLowerCase());
-          } else {
-            localStorage.removeItem(`tm_contact_email_${user.uid}`);
           }
         }
       } catch {

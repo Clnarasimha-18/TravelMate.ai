@@ -266,7 +266,6 @@ export interface UserProfile {
   uid?: string;
   photoUrl?: string;
   phone?: string;
-  contactEmail?: string;
   role?: UserRole;
   emailVerified?: boolean;
 }
