@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   Lock,
   LogOut,
   Mail,
@@ -22,6 +23,7 @@ export function AdminLoginPage() {
     authLoading,
     authError,
     isAdmin,
+    adminVerifying,
     signInWithEmail,
     signInWithGoogle,
     sendPasswordReset,
@@ -39,7 +41,7 @@ export function AdminLoginPage() {
   const [localError, setLocalError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  if (authReady && user && user.emailVerified && isAdmin) {
+  if (authReady && !adminVerifying && user && user.emailVerified && isAdmin) {
     return <Navigate to="/admin" replace />;
   }
 
@@ -149,16 +151,24 @@ export function AdminLoginPage() {
           </div>
         )}
 
+        {/* Verifying session with backend */}
+        {authReady && user && user.emailVerified && adminVerifying && (
+          <div className="mt-6 flex items-center gap-2.5 rounded-xl border border-line bg-surface-muted p-4 text-sm text-ink-muted">
+            <Loader2 className="h-4 w-4 animate-spin text-accent-text" />
+            <span>{td('Verifying administrator authorization with server…')}</span>
+          </div>
+        )}
+
         {/* Signed in, verified, NOT an admin */}
-        {authReady && user && user.emailVerified && !isAdmin && (
+        {authReady && user && user.emailVerified && !adminVerifying && !isAdmin && (
           <div className="mt-6 rounded-xl border border-rose-300/70 bg-rose-50 p-5 text-sm text-rose-900 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200">
             <div className="flex items-start gap-2.5">
               <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" />
               <div>
-                <p className="font-semibold">{td('Access Restricted')}</p>
+                <p className="font-semibold">{td('Access Denied')}</p>
                 <p className="mt-1 text-xs leading-relaxed">
                   {td('Your account')} <span className="font-medium">{user.email}</span>{' '}
-                  {td('does not have administrator privileges. Admin writes are enforced by Firestore Security Rules.')}
+                  {td('is not authorized as the website owner. Admin access is strictly enforced by server-side Firebase token verification and database security rules.')}
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <button
@@ -271,7 +281,7 @@ export function AdminLoginPage() {
               disabled={authLoading}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
             >
-              <KeyRound className="h-4 w-4" />
+              {authLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
               <span>
                 {authLoading
                   ? td('Signing in...')

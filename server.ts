@@ -7,6 +7,12 @@ import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { describeWmoCode } from './src/modules/weather/weatherLogic.ts';
 import { formatWhatsAppSuggestionMessage } from './src/modules/suggestions/placeSuggestionsLogic.ts';
+import {
+  buildAdminAllowlist,
+  evaluateAdminClaims,
+  type AdminAuthDecision,
+  type FirebaseTokenPayload,
+} from './src/modules/admin/adminAuthLogic.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -1154,60 +1160,79 @@ export function createApiApp() {
     firebaseProjectId = '';
   }
 
-  async function verifyAdminBearerToken(authHeader: string | undefined): Promise<{ ok: boolean; email?: string }> {
+  const adminAllowlist = buildAdminAllowlist({
+    ADMIN_OWNER_EMAILS: process.env.ADMIN_OWNER_EMAILS,
+    ADMIN_OWNER_UIDS: process.env.ADMIN_OWNER_UIDS,
+  });
+
+  async function verifyAdminBearerToken(authHeader: string | undefined): Promise<AdminAuthDecision> {
     if (!authHeader || !authHeader.startsWith('Bearer ') || !firebaseProjectId) {
-      return { ok: false };
+      return { ok: false, status: 401, reason: 'Authentication required.' };
     }
     const token = authHeader.slice(7).trim();
     const parts = token.split('.');
-    if (parts.length !== 3) return { ok: false };
+    if (parts.length !== 3) {
+      return { ok: false, status: 401, reason: 'Malformed authentication token.' };
+    }
 
     try {
       const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as {
         alg?: string;
         kid?: string;
       };
-      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
-        aud?: string;
-        iss?: string;
-        exp?: number;
-        iat?: number;
-        email?: string;
-        email_verified?: boolean;
-      };
+      const payload = JSON.parse(
+        Buffer.from(parts[1], 'base64url').toString('utf8'),
+      ) as FirebaseTokenPayload;
 
-      if (header.alg !== 'RS256' || !header.kid) return { ok: false };
-      const nowSec = Math.floor(Date.now() / 1000);
-      if (payload.aud !== firebaseProjectId) return { ok: false };
-      if (payload.iss !== `https://securetoken.google.com/${firebaseProjectId}`) return { ok: false };
-      if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return { ok: false };
-      if (typeof payload.iat !== 'number' || payload.iat > nowSec + 60) return { ok: false };
+      if (header.alg !== 'RS256' || !header.kid) {
+        return { ok: false, status: 401, reason: 'Unsupported token algorithm or key ID.' };
+      }
 
       if (!firebaseCertCache || firebaseCertCache.expiresAt <= Date.now()) {
         const resp = await fetch('https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com');
-        if (!resp.ok) return { ok: false };
+        if (!resp.ok) {
+          return { ok: false, status: 401, reason: 'Unable to fetch signing certificates.' };
+        }
         const certs = (await resp.json()) as Record<string, string>;
         firebaseCertCache = { certs, expiresAt: Date.now() + 1000 * 60 * 60 };
       }
 
       const cert = firebaseCertCache.certs[header.kid];
-      if (!cert) return { ok: false };
+      if (!cert) {
+        return { ok: false, status: 401, reason: 'Unknown signing key ID.' };
+      }
 
       const verifier = crypto.createVerify('RSA-SHA256');
       verifier.update(`${parts[0]}.${parts[1]}`);
       verifier.end();
       const signatureValid = verifier.verify(cert, Buffer.from(parts[2], 'base64url'));
-      if (!signatureValid) return { ok: false };
+      if (!signatureValid) {
+        return { ok: false, status: 401, reason: 'Invalid token signature.' };
+      }
 
-      const isBootstrapAdmin =
-        payload.email_verified === true &&
-        typeof payload.email === 'string' &&
-        payload.email.toLowerCase() === 'clnarasimha08@gmail.com';
-      return isBootstrapAdmin ? { ok: true, email: payload.email } : { ok: false };
+      return evaluateAdminClaims(payload, firebaseProjectId, adminAllowlist);
     } catch {
-      return { ok: false };
+      return { ok: false, status: 401, reason: 'Token verification failed.' };
     }
   }
+
+  // Server-side owner-only admin authorization check (never trust client roles or localStorage)
+  app.get('/api/admin/verify', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const decision = await verifyAdminBearerToken(req.headers.authorization);
+    if (!decision.ok) {
+      return res.status(decision.status).json({
+        authorized: false,
+        error: decision.reason,
+      });
+    }
+    return res.status(200).json({
+      authorized: true,
+      uid: decision.uid,
+      email: decision.email,
+      method: decision.method,
+    });
+  });
 
   // Simple in-memory per-IP rate limiter for WhatsApp submission alerts
   const notifyRateMap = new Map<string, number[]>();
@@ -1276,7 +1301,7 @@ export function createApiApp() {
   app.post('/api/notify/whatsapp-test', async (req: Request, res: Response) => {
     const authCheck = await verifyAdminBearerToken(req.headers.authorization);
     if (!authCheck.ok) {
-      return res.status(401).json({ sent: false, error: 'Admin authentication required.' });
+      return res.status(authCheck.status).json({ sent: false, error: authCheck.reason });
     }
     const testText = [
       'TravelMate AI — Test WhatsApp Alert',

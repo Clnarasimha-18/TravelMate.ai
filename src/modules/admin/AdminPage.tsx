@@ -18,6 +18,7 @@ import {
   HardDrive,
   Image as ImageIcon,
   LayoutDashboard,
+  Loader2,
   LogOut,
   MapPin,
   Pencil,
@@ -208,6 +209,8 @@ export function AdminPage() {
     user,
     authReady,
     isAdmin,
+    adminVerifying,
+    verifyAdminSession,
     signOutUser,
     destinations,
     addDestination,
@@ -405,10 +408,17 @@ export function AdminPage() {
     return record;
   }, [backups]);
 
+  // Live server-side check when opening /admin so expired/revoked sessions lose access immediately.
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) return;
+    void verifyAdminSession();
+  }, [authReady, user?.uid, user?.emailVerified, verifyAdminSession]);
+
   // Strict route protection
-  if (!authReady) {
+  if (!authReady || (user && user.emailVerified && adminVerifying)) {
     return (
-      <div className="mx-auto flex min-h-[60vh] max-w-4xl items-center justify-center px-4">
+      <div className="mx-auto flex min-h-[60vh] max-w-4xl flex-col items-center justify-center gap-3 px-4">
+        <Loader2 className="h-6 w-6 animate-spin text-accent-text" />
         <p className="text-sm text-ink-muted">{td('Verifying administrator session...')}</p>
       </div>
     );
@@ -424,11 +434,11 @@ export function AdminPage() {
         <div className="rounded-2xl border border-rose-300/70 bg-rose-50 p-8 text-center dark:border-rose-500/30 dark:bg-rose-950/40">
           <ShieldAlert className="mx-auto h-10 w-10 text-rose-600 dark:text-rose-400" />
           <h1 className="mt-4 font-display text-2xl font-semibold text-ink">
-            {td('Administrator access required')}
+            {td('Access denied — Owner only')}
           </h1>
           <p className="mt-2 text-sm text-ink-muted">
             {td('Signed in as')} <span className="font-medium text-ink">{user.email}</span>.{' '}
-            {td('This account does not have verified administrator privileges.')}
+            {td('Server-side verification confirmed this account does not have administrator privileges.')}
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <button

@@ -165,6 +165,8 @@ interface AppStateValue {
   authLoading: boolean;
   authError: string | null;
   isAdmin: boolean;
+  adminVerifying: boolean;
+  verifyAdminSession: () => Promise<boolean>;
   syncStatus: SyncStatus;
   signInWithGoogle: () => Promise<boolean>;
   signInWithEmail: (email: string, password: string) => Promise<boolean>;
@@ -259,7 +261,41 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [authModalReason, setAuthModalReason] = useState<string | null>(null);
   const [authModalRedirectTo, setAuthModalRedirectTo] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminVerifying, setAdminVerifying] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
+
+  const verifyAdminSession = useCallback(async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current || !current.emailVerified) {
+      setIsAdmin(false);
+      return false;
+    }
+    setAdminVerifying(true);
+    try {
+      const idToken = await current.getIdToken(false);
+      const resp = await fetch('/api/admin/verify', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+        cache: 'no-store',
+      });
+      if (!resp.ok) {
+        setIsAdmin(false);
+        return false;
+      }
+      const data = (await resp.json()) as { authorized?: boolean };
+      const allowed = data.authorized === true;
+      setIsAdmin(allowed);
+      return allowed;
+    } catch {
+      // Fail closed: never grant admin if server verification is unreachable.
+      setIsAdmin(false);
+      return false;
+    } finally {
+      setAdminVerifying(false);
+    }
+  }, []);
 
   const [destinations, setDestinations] = useState<Destination[]>(() => loadDestinations());
   const [favouriteIds, setFavouriteIds] = useState<string[]>(() =>
@@ -461,6 +497,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
       if (!fbUser) {
         setIsAdmin(false);
+        setAdminVerifying(false);
         setSyncStatus('local');
         setProfile(readJson<UserProfile>(PROFILE_KEY, DEFAULT_PROFILE));
         setAuthReady(true);
@@ -468,6 +505,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }
 
       if (!supabase) {
+        setIsAdmin(false);
+        setAdminVerifying(false);
         setSyncStatus('local');
         setAuthReady(true);
         return;
@@ -476,18 +515,29 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setSyncStatus('syncing');
       const uid = fbUser.uid;
       const verified = fbUser.emailVerified;
-      const bootstrapAdmin = Boolean(
-        verified && fbUser.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase(),
-      );
 
-      let adminFlag = bootstrapAdmin;
-      if (!adminFlag && verified) {
+      // Strictly verify admin authorization on the backend (fail-closed; never trust client role/localStorage).
+      let adminFlag = false;
+      if (verified) {
+        setAdminVerifying(true);
         try {
-          const { data } = await supabase.from('admins').select('uid').eq('uid', uid).maybeSingle();
-          adminFlag = Boolean(data);
+          const idToken = await fbUser.getIdToken(false);
+          const resp = await fetch('/api/admin/verify', {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${idToken}` },
+            cache: 'no-store',
+          });
+          if (resp.ok) {
+            const data = (await resp.json()) as { authorized?: boolean };
+            adminFlag = data.authorized === true;
+          }
         } catch {
           adminFlag = false;
+        } finally {
+          setAdminVerifying(false);
         }
+      } else {
+        setAdminVerifying(false);
       }
       setIsAdmin(adminFlag);
 
@@ -1278,6 +1328,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         authLoading,
         authError,
         isAdmin,
+        adminVerifying,
+        verifyAdminSession,
         syncStatus,
         signInWithGoogle,
         signInWithEmail,

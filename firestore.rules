@@ -41,8 +41,12 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isBootstrapAdmin()
-        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      return isVerifiedUser()
+        && (
+          request.auth.token.admin == true
+          || isBootstrapAdmin()
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
     }
 
     function isStrBetween(val, minLen, maxLen) {

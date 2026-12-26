@@ -407,13 +407,13 @@ stable
 security definer
 set search_path = public
 as $$
-  select public.firebase_uid() is not null and (
-    exists (select 1 from public.admins a where a.uid = public.firebase_uid())
-    or (
-      lower(coalesce(auth.jwt() ->> 'email', '')) = 'clnarasimha08@gmail.com'
-      and public.is_email_verified()
-    )
-  );
+  select public.firebase_uid() is not null
+    and public.is_email_verified()
+    and (
+      coalesce((auth.jwt() ->> 'admin')::boolean, false)
+      or exists (select 1 from public.admins a where a.uid = public.firebase_uid())
+      or lower(coalesce(auth.jwt() ->> 'email', '')) = 'clnarasimha08@gmail.com'
+    );
 $$;
 
 create or replace function public.guard_user_profile_role()
