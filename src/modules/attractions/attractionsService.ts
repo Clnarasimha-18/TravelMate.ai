@@ -309,7 +309,7 @@ export async function saveImageBackupAdmin(
   };
 }
 
-const ATTR_GEO_CACHE_PREFIX = 'tm_attr_geo_v1_';
+const ATTR_GEO_CACHE_PREFIX = 'tm_attr_geo_v2_';
 
 function readCachedAttractionCoords(destinationId: string): Record<string, GeocodedAttractionCoord | null> {
   try {

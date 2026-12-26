@@ -1088,11 +1088,29 @@ export function createApiApp() {
       .trim();
 
   const hasSharedKeyword = (query: string, candidateName: string): boolean => {
-    const stop = new Set(['with', 'from', 'near', 'area', 'main', 'view', 'local', 'nearby', 'india']);
+    const genericWords = new Set([
+      'with', 'from', 'near', 'area', 'main', 'view', 'local', 'nearby', 'india',
+      'mausoleum', 'tomb', 'temple', 'mosque', 'masjid', 'church', 'shrine', 'fort',
+      'palace', 'garden', 'gardens', 'park', 'lake', 'beach', 'river', 'falls',
+      'waterfall', 'caves', 'cave', 'hill', 'hills', 'peak', 'point', 'viewpoint',
+      'viewpoints', 'hall', 'gate', 'gateway', 'tower', 'statue', 'museum', 'rock',
+      'steps', 'trail', 'terrace', 'bridge', 'bazaar', 'market', 'markets', 'shore',
+      'promenade', 'tank', 'sanctum', 'pillar', 'pillars', 'wall', 'walls', 'lower',
+      'upper', 'evening', 'sunrise', 'sunset', 'golden', 'four', 'sandstone', 'red',
+      'white', 'blue', 'coastal', 'island', 'corridor', 'heritage', 'scenic',
+      'guided', 'tour', 'live', 'stage', 'shows', 'cafe', 'cafes', 'chai', 'zone',
+      'gallery', 'galleries', 'viewing', 'crest', 'base', 'pool', 'national',
+      'botanical', 'adventure', 'natural', 'arch', 'cardinal', 'gopurams', 'lotus',
+      'backwater', 'houseboats', 'elephant', 'camp', 'painted', 'illumination',
+      'mantapa', 'portico', 'pavilion', 'ropeway', 'rail', 'railway', 'mountain',
+      'double', 'decker', 'root', 'stone', 'chariot', 'sculpted', 'dolerite',
+      'acoustic', 'clapping', 'shoreline', 'ramparts', 'lighthouse', 'ferry',
+      'coffee', 'tribal', 'cascade', 'water', 'forest', 'valley', 'gorge',
+    ]);
     const qWords = query
       .toLowerCase()
       .split(/[^a-z0-9]+/)
-      .filter((w) => w.length >= 4 && !stop.has(w));
+      .filter((w) => w.length >= 4 && !genericWords.has(w));
     const cand = candidateName.toLowerCase();
     return qWords.length > 0 && qWords.some((w) => cand.includes(w));
   };
