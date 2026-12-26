@@ -10,6 +10,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   Route,
   Settings,
   ShieldCheck,
@@ -68,7 +69,7 @@ function readInitialCollapsed(): boolean {
 }
 
 export function Navbar() {
-  const { user, isAdmin, authLoading, signOutUser, syncStatus } = useAppState();
+  const { user, profile, isAdmin, authLoading, signOutUser, syncStatus } = useAppState();
   const { t, tx, td } = useLanguage();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(readInitialCollapsed);
@@ -137,7 +138,7 @@ export function Navbar() {
           <div className="min-w-0 flex-1 leading-tight">
             <div className="flex items-center gap-1">
               <span className="truncate text-xs font-semibold text-ink">
-                {user.displayName ?? td('Traveller')}
+                {profile.name || user.displayName || td('Traveller')}
               </span>
               {isAdmin && <ShieldCheck className="h-3 w-3 shrink-0 text-gold" aria-label={td('Admin')} />}
             </div>
@@ -145,6 +146,15 @@ export function Navbar() {
               {syncStatus === 'cloud' ? td('Cloud synced') : syncStatus === 'syncing' ? td('Syncing…') : td('Local fallback')}
             </p>
           </div>
+          <Link
+            to="/dashboard?tab=settings"
+            onClick={() => closeDrawer?.()}
+            aria-label={td('Edit profile')}
+            title={td('Edit profile')}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-surface hover:text-ink"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </Link>
           <button
             type="button"
             onClick={() => {

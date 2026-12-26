@@ -7,6 +7,7 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  Pencil,
   Plus,
   Route,
   Share2,
@@ -167,6 +168,14 @@ export function DashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleTabChange('settings')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-ink hover:bg-surface-muted whitespace-nowrap shrink-0"
+          >
+            <Pencil className="h-4 w-4 text-accent-text" />
+            <span>{td('Edit Profile')}</span>
+          </button>
           <Link
             to="/journey"
             className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover whitespace-nowrap shrink-0"
@@ -739,12 +748,12 @@ export function DashboardPage() {
                     {user
                       ? `${user.email ?? ''} · ${
                           syncStatus === 'cloud'
-                            ? td('Synced to Cloud Firestore')
+                            ? td('Synced to Supabase')
                             : syncStatus === 'syncing'
                               ? td('Syncing cloud records…')
                               : td('Local fallback active')
                         }`
-                      : td('Sign in with Google to save favourites, multi-stop journeys, preferences, and suggestions securely in Cloud Firestore.')}
+                      : td('Sign in with Google to save favourites, multi-stop journeys, preferences, and suggestions securely in your account.')}
                   </p>
                 </div>
                 {user ? (

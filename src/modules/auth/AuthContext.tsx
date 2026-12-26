@@ -1263,15 +1263,22 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     };
     setProfile(merged);
 
+    if (user && auth.currentUser) {
+      const cleanDisplay = clampStr(merged.name || 'TravelMate User', LIMITS.displayNameMax);
+      void updateFirebaseProfile(auth.currentUser, { displayName: cleanDisplay }).catch(() => {
+        // Non-fatal if Firebase profile update is transiently unavailable
+      });
+    }
+
     if (supabase && user && user.emailVerified) {
       void supabase
         .from('user_profiles')
-        .update({
+        .upsert({
+          owner_id: user.uid,
           display_name: clampStr(merged.name || 'TravelMate User', LIMITS.displayNameMax),
           home_city: clampStr(merged.homeCity, LIMITS.cityMax),
           preferred_style: merged.preferredStyle,
         })
-        .eq('owner_id', user.uid)
         .then(({ error }) => {
           if (error) {
             setAuthError(reportSupabaseError(error, OperationType.UPDATE, `user_profiles/${user.uid}`));

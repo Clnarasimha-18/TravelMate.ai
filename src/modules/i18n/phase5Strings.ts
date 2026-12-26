@@ -144,7 +144,7 @@ export const EXTRA_EN: ExtraTranslations = {
   noGroupsYet: 'No group trips yet. Create a trip or join a friend using their invite code.',
   noExpensesYet: 'No shared expenses added yet.',
   allSettled: 'Everyone is settled up.',
-  verifyEmailNotice: 'Please verify your email address (or sign in with Google) to save changes to Cloud Firestore.',
+  verifyEmailNotice: 'Please verify your email address (or sign in with Google) to save changes to your account.',
 };
 
 const EXTRA_LOCALES: Record<string, Partial<ExtraTranslations>> = {
