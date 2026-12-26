@@ -334,12 +334,48 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   // Startup connection validation & complete any pending Google redirect sign-in
   useEffect(() => {
     void testSupabaseConnection();
-    void getRedirectResult(auth).catch((err) => {
-      const code = (err as { code?: string })?.code ?? '';
-      if (code) {
-        setAuthError(mapFirebaseAuthError(code, err instanceof Error ? err.message : undefined));
+    const REDIRECT_FLAG = 'tm_google_redirect_pending';
+    const wasRedirectPending = (() => {
+      try {
+        return sessionStorage.getItem(REDIRECT_FLAG) === '1';
+      } catch {
+        return false;
       }
-    });
+    })();
+
+    void getRedirectResult(auth)
+      .then((result) => {
+        try {
+          sessionStorage.removeItem(REDIRECT_FLAG);
+        } catch {
+          /* ignore */
+        }
+        if (result?.user) {
+          setAuthError(null);
+          setAuthModalOpen(false);
+        } else if (wasRedirectPending && !auth.currentUser) {
+          setAuthError(
+            'Google Sign-In redirect was blocked by your browser privacy settings. Please allow popups for travelmateai-seven.vercel.app and click Continue with Google again.',
+          );
+          if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/admin/login')) {
+            setAuthModalOpen(true);
+          }
+        }
+      })
+      .catch((err) => {
+        try {
+          sessionStorage.removeItem(REDIRECT_FLAG);
+        } catch {
+          /* ignore */
+        }
+        const code = (err as { code?: string })?.code ?? '';
+        if (code) {
+          setAuthError(mapFirebaseAuthError(code, err instanceof Error ? err.message : undefined));
+          if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/admin/login')) {
+            setAuthModalOpen(true);
+          }
+        }
+      });
   }, []);
 
   // Load bounded destination overrides/records from Supabase Postgres
@@ -816,13 +852,22 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const code = (err as { code?: string })?.code ?? '';
       if (
         code === 'auth/popup-blocked' ||
-        code === 'auth/cancelled-popup-request' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
         try {
+          try {
+            sessionStorage.setItem('tm_google_redirect_pending', '1');
+          } catch {
+            /* ignore */
+          }
           await signInWithRedirect(auth, googleProvider);
           return false;
         } catch (redirErr) {
+          try {
+            sessionStorage.removeItem('tm_google_redirect_pending');
+          } catch {
+            /* ignore */
+          }
           const redirCode = (redirErr as { code?: string })?.code ?? '';
           setAuthError(
             mapFirebaseAuthError(
@@ -832,6 +877,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           );
           return false;
         }
+      }
+      if (code === 'auth/cancelled-popup-request') {
+        return false;
       }
       setAuthError(mapFirebaseAuthError(code, err instanceof Error ? err.message : undefined));
       return false;

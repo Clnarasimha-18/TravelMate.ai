@@ -17,6 +17,8 @@
     }
   ],
   "rewrites": [
+    { "source": "/__/auth/(.*)", "destination": "https://travelmate-ai-c1063.firebaseapp.com/__/auth/$1" },
+    { "source": "/__/firebase/init.json", "destination": "https://travelmate-ai-c1063.firebaseapp.com/__/firebase/init.json" },
     { "source": "/api/(.*)", "destination": "/api/index" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
