@@ -64,6 +64,12 @@ export function mapFirebaseAuthError(code: string, fallbackMessage?: string): st
       return 'Email/password sign-in is not enabled yet for this project. You can continue with Google Sign-In.';
     case 'auth/network-request-failed':
       return 'Network error. Please check your connection and try again.';
+    case 'auth/unauthorized-domain':
+      return 'This website domain is not authorized for Google Sign-In yet in Firebase Console (Authentication → Settings → Authorized domains).';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with this email using Email/Password. Please log in with your password instead.';
+    case 'auth/internal-error':
+      return 'Google Sign-In encountered a temporary error. Please allow popups or try again.';
     default:
       return fallbackMessage || 'Unable to complete authentication right now.';
   }

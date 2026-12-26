@@ -370,10 +370,14 @@ export function AuthModal() {
                 data-testid="auth-google-btn"
                 className="flex h-10 w-full items-center justify-center gap-2.5 rounded-lg border border-line bg-surface-muted px-4 text-xs font-semibold text-ink transition-colors hover:border-accent-text hover:text-accent-text disabled:opacity-60"
               >
-                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-white text-[10px] font-bold text-[#1B4332] ring-1 ring-line">
-                  G
-                </span>
-                <span>{tx('continueWithGoogle')}</span>
+                {authLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-accent-text" />
+                ) : (
+                  <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-white text-[10px] font-bold text-[#1B4332] ring-1 ring-line">
+                    G
+                  </span>
+                )}
+                <span>{authLoading ? td('Opening Google Sign-In…') : tx('continueWithGoogle')}</span>
               </button>
             </>
           )}

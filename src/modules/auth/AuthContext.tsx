@@ -8,11 +8,13 @@ import {
 } from 'react';
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile as updateFirebaseProfile,
   type User,
@@ -329,9 +331,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     readJson<UserPreferences>(PREFS_KEY, DEFAULT_PREFERENCES),
   );
 
-  // Startup connection validation
+  // Startup connection validation & complete any pending Google redirect sign-in
   useEffect(() => {
     void testSupabaseConnection();
+    void getRedirectResult(auth).catch((err) => {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code) {
+        setAuthError(mapFirebaseAuthError(code, err instanceof Error ? err.message : undefined));
+      }
+    });
   }, []);
 
   // Load bounded destination overrides/records from Supabase Postgres
@@ -806,6 +814,25 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       return true;
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/cancelled-popup-request' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return false;
+        } catch (redirErr) {
+          const redirCode = (redirErr as { code?: string })?.code ?? '';
+          setAuthError(
+            mapFirebaseAuthError(
+              redirCode,
+              redirErr instanceof Error ? redirErr.message : undefined,
+            ),
+          );
+          return false;
+        }
+      }
       setAuthError(mapFirebaseAuthError(code, err instanceof Error ? err.message : undefined));
       return false;
     } finally {
