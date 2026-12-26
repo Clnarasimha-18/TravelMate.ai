@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  Camera,
   Copy,
   FileDown,
   LogIn,
@@ -13,6 +14,7 @@ import {
   Share2,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import { DESTINATION_CATEGORIES } from '../../config/appConfig';
 import { useAppState } from '../auth/AuthContext';
@@ -20,6 +22,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { ThemeSegmentedControl } from '../theme/ThemeSwitcher';
 import { DestinationCard } from '../../components/ui/DestinationCard';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { ProfileVerificationSection } from '../../components/ui/ProfileVerificationSection';
 import { TRAVEL_MODE_LABELS, encodeJourneyShare } from '../journey/journeyLogic';
 import { exportJourneyToPdf } from '../journey/journeyPdf';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -66,12 +69,49 @@ export function DashboardPage() {
   const [nameInput, setNameInput] = useState(profile.name);
   const [homeCityInput, setHomeCityInput] = useState(profile.homeCity);
   const [styleInput, setStyleInput] = useState(profile.preferredStyle);
+  const [photoInput, setPhotoInput] = useState(profile.photoUrl ?? '');
+  const [phoneInput, setPhoneInput] = useState(profile.phone ?? '');
 
   useEffect(() => {
     setNameInput(profile.name);
     setHomeCityInput(profile.homeCity);
     setStyleInput(profile.preferredStyle);
-  }, [profile.name, profile.homeCity, profile.preferredStyle]);
+    setPhotoInput(profile.photoUrl ?? '');
+    setPhoneInput(profile.phone ?? '');
+  }, [profile.name, profile.homeCity, profile.preferredStyle, profile.photoUrl, profile.phone]);
+
+  const handlePhotoFileSelected = (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showNotice(td('Please select a valid image file (JPG, PNG, or WebP).'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const scale = Math.max(size / img.width, size / img.height);
+        const sw = size / scale;
+        const sh = size / scale;
+        const sx = (img.width - sw) / 2;
+        const sy = (img.height - sh) / 2;
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, size, size);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        setPhotoInput(compressed);
+        showNotice(td('Photo ready — click Save profile to apply.'));
+      };
+      if (typeof reader.result === 'string') {
+        img.src = reader.result;
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   // Community destination suggestion form state
   const [sugName, setSugName] = useState('');
@@ -724,8 +764,10 @@ export function DashboardPage() {
                 name: nameInput.trim() || 'Guest Traveller',
                 homeCity: homeCityInput.trim() || 'Hyderabad',
                 preferredStyle: styleInput,
+                photoUrl: photoInput.trim(),
+                phone: phoneInput.trim(),
               });
-              showNotice(user ? 'Profile saved to Cloud Firestore.' : 'Preferences saved locally.');
+              showNotice(user ? td('Profile saved to your account.') : td('Preferences saved locally.'));
             }}
             className="space-y-5 rounded-xl border border-line bg-surface p-6 lg:col-span-7"
           >
@@ -790,6 +832,63 @@ export function DashboardPage() {
               )}
             </div>
 
+            {/* Profile Picture */}
+            <div className="rounded-xl border border-line bg-canvas/60 p-4">
+              <label className="mb-3 block text-xs font-semibold text-ink">
+                {td('Profile picture')}
+              </label>
+              <div className="flex flex-wrap items-center gap-4">
+                {photoInput ? (
+                  <img
+                    src={photoInput}
+                    alt={nameInput || 'Profile avatar'}
+                    referrerPolicy="no-referrer"
+                    className="h-16 w-16 shrink-0 rounded-full border-2 border-gold/50 object-cover shadow-sm"
+                  />
+                ) : (
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-accent text-xl font-bold text-white shadow-sm">
+                    {(nameInput || 'T').slice(0, 1).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover">
+                      <Camera className="h-3.5 w-3.5" />
+                      <span>{td('Upload photo')}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(e) => handlePhotoFileSelected(e.target.files?.[0])}
+                      />
+                    </label>
+                    {photoInput && (
+                      <button
+                        type="button"
+                        onClick={() => setPhotoInput('')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-muted hover:text-ink"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>{td('Remove')}</span>
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="url"
+                    value={photoInput.startsWith('data:') ? '' : photoInput}
+                    onChange={(e) => setPhotoInput(e.target.value)}
+                    placeholder={td('Or paste an https:// image URL (syncs across devices)')}
+                    className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
+                  />
+                  {photoInput.startsWith('data:') && (
+                    <p className="text-[11px] text-ink-subtle">
+                      {td('Uploaded photo is saved on this device. Paste an https:// URL to sync across all devices.')}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div>
               <label htmlFor="prof-name" className="mb-1.5 block text-xs font-medium text-ink-muted">
                 {td('Display name')}
@@ -833,11 +932,17 @@ export function DashboardPage() {
               </select>
             </div>
 
+            <ProfileVerificationSection
+              phoneValue={phoneInput}
+              onPhoneChange={setPhoneInput}
+              onNotice={showNotice}
+            />
+
             <button
               type="submit"
               className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white hover:bg-accent-hover"
             >
-              {td('Save preferences')}
+              {td('Save profile')}
             </button>
           </form>
 

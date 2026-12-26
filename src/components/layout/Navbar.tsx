@@ -123,16 +123,16 @@ export function Navbar() {
         data-testid="sidebar-profile-card"
       >
         <div className="flex items-center gap-2">
-          {user.photoURL ? (
+          {profile.photoUrl || user.photoURL ? (
             <img
-              src={user.photoURL}
-              alt={user.displayName ?? 'User avatar'}
+              src={profile.photoUrl || user.photoURL || ''}
+              alt={profile.name || user.displayName || 'User avatar'}
               referrerPolicy="no-referrer"
               className="h-7 w-7 shrink-0 rounded-full border border-line object-cover"
             />
           ) : (
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-[11px] font-semibold text-white">
-              {(user.displayName ?? 'T').slice(0, 1).toUpperCase()}
+              {(profile.name || user.displayName || 'T').slice(0, 1).toUpperCase()}
             </div>
           )}
           <div className="min-w-0 flex-1 leading-tight">

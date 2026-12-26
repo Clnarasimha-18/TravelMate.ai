@@ -265,6 +265,8 @@ export interface UserProfile {
   isDemoMode: boolean;
   uid?: string;
   photoUrl?: string;
+  phone?: string;
+  phoneVerified?: boolean;
   role?: UserRole;
   emailVerified?: boolean;
 }

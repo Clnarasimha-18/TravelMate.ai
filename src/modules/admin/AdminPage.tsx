@@ -737,6 +737,13 @@ export function AdminPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            to="/dashboard?tab=settings"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:border-gold hover:bg-surface-muted"
+          >
+            <Pencil className="h-3.5 w-3.5 text-accent-text" />
+            <span>{td('Edit Profile')}</span>
+          </Link>
           {/* In-App Notifications Bell */}
           <div ref={notifWrapperRef} className="relative">
             <button

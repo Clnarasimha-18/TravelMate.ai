@@ -173,6 +173,7 @@ interface AppStateValue {
   signUpWithEmail: (name: string, email: string, password: string) => Promise<boolean>;
   sendPasswordReset: (email: string) => Promise<boolean>;
   resendVerificationEmail: () => Promise<boolean>;
+  reloadUserSession: () => Promise<{ emailVerified: boolean; phoneVerified: boolean }>;
   signOutUser: () => Promise<void>;
   clearAuthError: () => void;
   authModalOpen: boolean;
@@ -550,12 +551,32 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           .maybeSingle();
         const fallbackDisplay = clampStr(fbUser.displayName || 'TravelMate User', LIMITS.displayNameMax);
 
+        const storedAvatar = (() => {
+          try {
+            return localStorage.getItem(`tm_avatar_${uid}`) || '';
+          } catch {
+            return '';
+          }
+        })();
+        const storedPhone = (() => {
+          try {
+            return localStorage.getItem(`tm_phone_${uid}`) || '';
+          } catch {
+            return '';
+          }
+        })();
+        const resolvedPhoto = storedAvatar || fbUser.photoURL || undefined;
+        const resolvedPhone = fbUser.phoneNumber || storedPhone || '';
+        const phoneVerified = Boolean(fbUser.phoneNumber);
+
         if (userRow) {
           setProfile({
             uid,
             name: typeof userRow.display_name === 'string' ? userRow.display_name : fallbackDisplay,
             email: fbUser.email ?? '',
-            photoUrl: fbUser.photoURL ?? undefined,
+            photoUrl: resolvedPhoto,
+            phone: resolvedPhone,
+            phoneVerified,
             homeCity: typeof userRow.home_city === 'string' ? userRow.home_city : 'Hyderabad',
             preferredStyle:
               userRow.preferred_style === 'Cultural' ||
@@ -586,11 +607,27 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             uid,
             name: validProfile.displayName,
             email: fbUser.email ?? '',
-            photoUrl: fbUser.photoURL ?? undefined,
+            photoUrl: resolvedPhoto,
+            phone: resolvedPhone,
+            phoneVerified,
             homeCity: validProfile.homeCity,
             preferredStyle: validProfile.preferredStyle,
             role: adminFlag ? 'admin' : 'user',
             emailVerified: verified,
+            isDemoMode: false,
+          });
+        } else {
+          setProfile({
+            uid,
+            name: fallbackDisplay,
+            email: fbUser.email ?? '',
+            photoUrl: resolvedPhoto,
+            phone: resolvedPhone,
+            phoneVerified,
+            homeCity: 'Hyderabad',
+            preferredStyle: 'Balanced',
+            role: adminFlag ? 'admin' : 'user',
+            emailVerified: false,
             isDemoMode: false,
           });
         }
@@ -838,6 +875,36 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       return false;
     }
   }, []);
+
+  const reloadUserSession = useCallback(async (): Promise<{
+    emailVerified: boolean;
+    phoneVerified: boolean;
+  }> => {
+    const current = auth.currentUser;
+    if (!current) return { emailVerified: false, phoneVerified: false };
+    try {
+      await current.reload();
+      await current.getIdToken(true);
+      const emailVerified = Boolean(current.emailVerified);
+      const phoneVerified = Boolean(current.phoneNumber);
+      setUser({ ...current } as User);
+      setProfile((prev) => ({
+        ...prev,
+        emailVerified,
+        phoneVerified,
+        phone: current.phoneNumber || prev.phone || '',
+      }));
+      if (emailVerified) {
+        await verifyAdminSession();
+      }
+      return { emailVerified, phoneVerified };
+    } catch {
+      return {
+        emailVerified: Boolean(current.emailVerified),
+        phoneVerified: Boolean(current.phoneNumber),
+      };
+    }
+  }, [verifyAdminSession]);
 
   const openAuthModal = useCallback(
     (mode: AuthModalMode, options?: { reason?: string; redirectTo?: string }) => {
@@ -1265,9 +1332,42 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
     if (user && auth.currentUser) {
       const cleanDisplay = clampStr(merged.name || 'TravelMate User', LIMITS.displayNameMax);
-      void updateFirebaseProfile(auth.currentUser, { displayName: cleanDisplay }).catch(() => {
+      const httpsPhoto =
+        next.photoUrl && next.photoUrl.startsWith('https://')
+          ? clampStr(next.photoUrl, LIMITS.urlMax)
+          : undefined;
+      try {
+        if (next.photoUrl !== undefined) {
+          if (next.photoUrl) {
+            localStorage.setItem(`tm_avatar_${user.uid}`, next.photoUrl);
+          } else {
+            localStorage.removeItem(`tm_avatar_${user.uid}`);
+          }
+        }
+        if (next.phone !== undefined) {
+          if (next.phone.trim()) {
+            localStorage.setItem(`tm_phone_${user.uid}`, next.phone.trim());
+          } else {
+            localStorage.removeItem(`tm_phone_${user.uid}`);
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+      void updateFirebaseProfile(auth.currentUser, {
+        displayName: cleanDisplay,
+        ...(httpsPhoto ? { photoURL: httpsPhoto } : next.photoUrl === '' ? { photoURL: '' } : {}),
+      }).catch(() => {
         // Non-fatal if Firebase profile update is transiently unavailable
       });
+
+      if (supabase && user.emailVerified && next.photoUrl !== undefined && user.email) {
+        void supabase.from('user_private_info').upsert({
+          owner_id: user.uid,
+          email: user.email,
+          photo_url: httpsPhoto ?? '',
+        });
+      }
     }
 
     if (supabase && user && user.emailVerified) {
@@ -1343,6 +1443,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         signUpWithEmail,
         sendPasswordReset,
         resendVerificationEmail,
+        reloadUserSession,
         signOutUser,
         clearAuthError,
         authModalOpen,
