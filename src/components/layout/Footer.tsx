@@ -52,6 +52,8 @@ export function Footer() {
             <ul className="mt-3 space-y-2.5 text-sm text-ink-muted">
               <li><Link to="/planner" className="hover:text-ink">{t('footerAiPlanner')}</Link></li>
               <li><Link to="/dashboard?tab=journeys" className="hover:text-ink">{t('footerMyJourneys')}</Link></li>
+              <li><Link to="/privacy" className="hover:text-ink">{td('Privacy Policy')}</Link></li>
+              <li><Link to="/terms" className="hover:text-ink">{td('Terms of Service')}</Link></li>
               {isAdmin && (
                 <li><Link to="/admin" className="hover:text-ink">{t('footerAdmin')}</Link></li>
               )}

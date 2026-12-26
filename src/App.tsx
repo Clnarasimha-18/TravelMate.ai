@@ -19,6 +19,8 @@ import { MapExplorerView } from './modules/map/MapExplorerView';
 import { DashboardPage } from './modules/dashboard/DashboardPage';
 import { AdminPage } from './modules/admin/AdminPage';
 import { AdminLoginPage } from './modules/admin/AdminLoginPage';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
+import { TermsOfServicePage } from './pages/TermsOfServicePage';
 import { PollsPage } from './modules/polls/PollsPage';
 import { GroupTripsPage } from './modules/groups/GroupTripsPage';
 import { SuggestPlaceProvider } from './modules/suggestions/SuggestPlaceContext';
@@ -83,6 +85,8 @@ export default function App() {
                     <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
                     <Route path="/admin/login" element={<AdminLoginPage />} />
                     <Route path="/admin" element={<AdminPage />} />
+                    <Route path="/privacy" element={<PrivacyPolicyPage />} />
+                    <Route path="/terms" element={<TermsOfServicePage />} />
                     <Route path="*" element={<HomePage />} />
                   </Routes>
                 </ErrorBoundary>
