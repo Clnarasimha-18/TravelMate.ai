@@ -15,8 +15,13 @@ export function Footer() {
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-10 md:grid-cols-4">
           <div className="md:col-span-2">
-            <Link to="/" className="font-display text-lg font-bold tracking-tight text-ink">
-              {APP_CONFIG.brandName}
+            <Link to="/" className="inline-flex items-center gap-3 font-display text-lg font-bold tracking-tight text-ink">
+              <img
+                src="/logo.png"
+                alt="TravelMate AI logo"
+                className="h-10 w-10 shrink-0 rounded-xl bg-[#071018] object-cover ring-1 ring-line"
+              />
+              <span>{APP_CONFIG.brandName}</span>
             </Link>
             <p className="mt-3 max-w-md text-sm leading-relaxed text-ink-muted">
               {t('footerTagline')}

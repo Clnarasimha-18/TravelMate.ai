@@ -101,9 +101,11 @@ export function AdminLoginPage() {
     <div className="mx-auto flex min-h-[75vh] max-w-lg items-center px-4 py-12 sm:px-6">
       <div className="w-full rounded-2xl border border-line bg-surface p-7 shadow-sm sm:p-9">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-gold/40 bg-accent-soft text-accent-text">
-            <ShieldCheck className="h-5 w-5" />
-          </div>
+          <img
+            src="/logo.png"
+            alt="TravelMate AI logo"
+            className="h-11 w-11 shrink-0 rounded-xl bg-[#071018] object-cover ring-1 ring-line"
+          />
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-gold">
               {td('Administrator Portal')}

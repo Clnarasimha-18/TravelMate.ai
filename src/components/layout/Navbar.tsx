@@ -190,9 +190,14 @@ export function Navbar() {
           <Link
             to="/"
             onClick={() => setMobileOpen(false)}
-            className="font-display text-base font-bold tracking-tight text-ink whitespace-nowrap"
+            className="inline-flex items-center gap-2 font-display text-base font-bold tracking-tight text-ink whitespace-nowrap"
           >
-            {APP_CONFIG.brandName}
+            <img
+              src="/logo.png"
+              alt="TravelMate AI logo"
+              className="h-7 w-7 shrink-0 rounded-lg bg-[#071018] object-cover ring-1 ring-line"
+            />
+            <span>{APP_CONFIG.brandName}</span>
           </Link>
         </div>
         <div className="flex items-center gap-2">
@@ -215,9 +220,14 @@ export function Navbar() {
               <Link
                 to="/"
                 onClick={() => setMobileOpen(false)}
-                className="font-display text-lg font-bold tracking-tight text-ink"
+                className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-ink"
               >
-                {APP_CONFIG.brandName}
+                <img
+                  src="/logo.png"
+                  alt="TravelMate AI logo"
+                  className="h-8 w-8 shrink-0 rounded-lg bg-[#071018] object-cover ring-1 ring-line"
+                />
+                <span>{APP_CONFIG.brandName}</span>
               </Link>
               <button
                 type="button"
@@ -335,12 +345,25 @@ export function Navbar() {
             collapsed ? 'justify-center px-2' : 'justify-between px-4'
           }`}
         >
-          {!collapsed && (
+          {!collapsed ? (
             <Link
               to="/"
-              className="font-display text-lg font-bold tracking-tight text-ink whitespace-nowrap truncate"
+              className="inline-flex min-w-0 items-center gap-2.5 font-display text-lg font-bold tracking-tight text-ink whitespace-nowrap truncate"
             >
-              {APP_CONFIG.brandName}
+              <img
+                src="/logo.png"
+                alt="TravelMate AI logo"
+                className="h-7 w-7 shrink-0 rounded-lg bg-[#071018] object-cover ring-1 ring-line"
+              />
+              <span className="truncate">{APP_CONFIG.brandName}</span>
+            </Link>
+          ) : (
+            <Link to="/" title={APP_CONFIG.brandName} className="shrink-0">
+              <img
+                src="/logo.png"
+                alt="TravelMate AI logo"
+                className="h-7 w-7 rounded-lg bg-[#071018] object-cover ring-1 ring-line"
+              />
             </Link>
           )}
           <button
