@@ -17,6 +17,8 @@ import {
   getGoogleMapsDirectionsUrl,
   getTransportModeLabel,
   haversineDistanceKm,
+  isApproximateAttraction,
+  isDerivedAttraction,
   resolveLocalizedField,
   type AttractionRouteData,
   type AttractionTransportMode,
@@ -113,11 +115,19 @@ export function DestinationAttractionsSection({
             const hasLiveRoad =
               route?.source === 'google-routes' && route.distanceMeters !== null;
             const durationText = hasLiveRoad ? formatRouteDuration(route.durationMillis) : '';
-            const externalDirectionsUrl = getGoogleMapsDirectionsUrl(
-              { lat: destination.latitude, lng: destination.longitude },
-              { lat: attr.latitude, lng: attr.longitude },
-              transportMode,
-            );
+            const derived = isDerivedAttraction(attr);
+            const approx = isApproximateAttraction(attr);
+            const externalDirectionsUrl = approx
+              ? `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(
+                  `${destination.latitude},${destination.longitude}`,
+                )}&destination=${encodeURIComponent(
+                  `${attr.name}, ${destination.city}, ${destination.state}`,
+                )}&travelmode=${transportMode.toLowerCase()}`
+              : getGoogleMapsDirectionsUrl(
+                  { lat: destination.latitude, lng: destination.longitude },
+                  { lat: attr.latitude, lng: attr.longitude },
+                  transportMode,
+                );
 
             return (
               <article
@@ -129,8 +139,8 @@ export function DestinationAttractionsSection({
                     : 'border-line hover:border-gold/60'
                 }`}
               >
-                <div className="relative h-40 w-full overflow-hidden bg-surface-muted">
-                  {attr.imageUrl ? (
+                {attr.imageUrl ? (
+                  <div className="relative h-40 w-full overflow-hidden bg-surface-muted">
                     <img
                       src={attr.imageUrl}
                       alt={td(localizedName)}
@@ -138,30 +148,63 @@ export function DestinationAttractionsSection({
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-cover"
                     />
-                  ) : (
+                    <span
+                      className={`absolute top-2.5 left-2.5 flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white text-[11px] font-bold text-white shadow ${
+                        isSelected ? 'bg-rose-600' : 'bg-amber-600'
+                      }`}
+                    >
+                      {formatNumber(idx + 1)}
+                    </span>
+                  </div>
+                ) : !derived ? (
+                  <div className="relative h-40 w-full overflow-hidden bg-surface-muted">
                     <div className="flex h-full items-center justify-center text-ink-subtle">
                       <ImageIcon className="h-7 w-7 opacity-50" />
                     </div>
-                  )}
-                  <span
-                    className={`absolute top-2.5 left-2.5 flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white text-[11px] font-bold text-white shadow ${
-                      isSelected ? 'bg-rose-600' : 'bg-amber-600'
-                    }`}
-                  >
-                    {formatNumber(idx + 1)}
-                  </span>
-                </div>
+                    <span
+                      className={`absolute top-2.5 left-2.5 flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white text-[11px] font-bold text-white shadow ${
+                        isSelected ? 'bg-rose-600' : 'bg-amber-600'
+                      }`}
+                    >
+                      {formatNumber(idx + 1)}
+                    </span>
+                  </div>
+                ) : null}
 
                 <div className="flex flex-1 flex-col p-4">
-                  <div className="text-[11px] font-medium text-gold">
-                    {translateCategoryShort(attr.category, getCategoryLabel(attr.category))}
-                  </div>
-                  <h3 className="mt-1 font-display text-base font-semibold text-ink">
-                    {td(localizedName)}
-                  </h3>
-                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-muted">
-                    {td(localizedShort)}
-                  </p>
+                  {derived && !attr.imageUrl ? (
+                    <div className="flex items-start gap-2.5">
+                      <span
+                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white shadow-sm ${
+                          isSelected ? 'bg-rose-600' : 'bg-amber-600'
+                        }`}
+                      >
+                        {formatNumber(idx + 1)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="font-display text-base font-semibold text-ink">
+                          {td(localizedName)}
+                        </h3>
+                        <p className="mt-0.5 text-[11px] text-ink-muted">
+                          {approx
+                            ? td('Connected near main destination (approx. pin)')
+                            : td('Connected via OpenStreetMap')}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="text-[11px] font-medium text-gold">
+                        {translateCategoryShort(attr.category, getCategoryLabel(attr.category))}
+                      </div>
+                      <h3 className="mt-1 font-display text-base font-semibold text-ink">
+                        {td(localizedName)}
+                      </h3>
+                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-muted">
+                        {td(localizedShort)}
+                      </p>
+                    </>
+                  )}
 
                   <div className="mt-3 space-y-1.5 border-t border-line/70 pt-3 text-[11px] text-ink-muted">
                     <div className="flex items-start gap-1.5">
@@ -179,12 +222,11 @@ export function DestinationAttractionsSection({
                         </span>
                       ) : route?.status === 'loading' ? (
                         <span className="text-ink-subtle">{td('Loading road route...')}</span>
+                      ) : approx ? (
+                        <span>{td('Approximate area near main location')}</span>
                       ) : (
                         <span>
-                          {td('Straight-line')}: ~{formatDistanceKm(straightLineKm)} ·{' '}
-                          <span className="text-amber-700 dark:text-amber-300">
-                            {td('road route unavailable')}
-                          </span>
+                          {td('Straight-line')}: ~{formatDistanceKm(straightLineKm)}
                         </span>
                       )}
                     </div>

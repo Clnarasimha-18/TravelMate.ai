@@ -124,7 +124,7 @@ export function DestinationLocationMap({
 
       {linkedAttractions.length > 0 && (
         <p className="mt-2.5 text-xs text-ink-muted">
-          {formatNumber(linkedAttractions.length)} {td('published key attractions connected on the interactive map below.')}
+          {formatNumber(linkedAttractions.length)} {td('key attractions connected on the interactive map.')}
         </p>
       )}
 

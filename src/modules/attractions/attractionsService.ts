@@ -6,8 +6,8 @@ import {
   LIMITS,
   sanitizeFirestoreId,
 } from '../../lib/firestoreValidation';
-import type { Attraction, DestinationCategoryId, ImageBackupRecord, LocalizedPlaceText } from '../../types/domain';
-import { sortAttractionsByOrder } from './attractionsLogic';
+import type { Attraction, Destination, DestinationCategoryId, ImageBackupRecord, LocalizedPlaceText } from '../../types/domain';
+import { sortAttractionsByOrder, type GeocodedAttractionCoord } from './attractionsLogic';
 
 function mapRowToAttraction(data: Record<string, unknown>): Attraction {
   return {
@@ -307,4 +307,76 @@ export async function saveImageBackupAdmin(
       updatedAt: new Date().toISOString(),
     },
   };
+}
+
+const ATTR_GEO_CACHE_PREFIX = 'tm_attr_geo_v1_';
+
+function readCachedAttractionCoords(destinationId: string): Record<string, GeocodedAttractionCoord | null> {
+  try {
+    const raw = localStorage.getItem(`${ATTR_GEO_CACHE_PREFIX}${destinationId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed as Record<string, GeocodedAttractionCoord | null>;
+  } catch {
+    return {};
+  }
+}
+
+function writeCachedAttractionCoords(
+  destinationId: string,
+  coords: Record<string, GeocodedAttractionCoord | null>,
+): void {
+  try {
+    localStorage.setItem(`${ATTR_GEO_CACHE_PREFIX}${destinationId}`, JSON.stringify(coords));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/**
+ * Resolves real OpenStreetMap coordinates for a destination's key attraction names
+ * via the free backend Photon geocoder, caching results in localStorage per destination.
+ * Never throws: returns any already-cached coords if offline or unavailable.
+ */
+export async function fetchGeocodedAttractionCoords(
+  destination: Pick<Destination, 'id' | 'name' | 'city' | 'state' | 'country' | 'latitude' | 'longitude'>,
+  names: string[],
+): Promise<Record<string, GeocodedAttractionCoord | null>> {
+  const uniqueNames = Array.from(new Set(names.map((n) => n.trim()).filter(Boolean))).slice(0, 15);
+  if (uniqueNames.length === 0) return {};
+
+  const cached = readCachedAttractionCoords(destination.id);
+  const missing = uniqueNames.filter((n) => !(n in cached));
+  if (missing.length === 0) {
+    return cached;
+  }
+
+  try {
+    const res = await fetch('/api/geocode-attractions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        destinationId: destination.id,
+        lat: destination.latitude,
+        lng: destination.longitude,
+        city: destination.city,
+        state: destination.state,
+        country: destination.country || 'India',
+        names: missing,
+      }),
+    });
+    if (!res.ok) return cached;
+    const data = (await res.json()) as {
+      coords?: Record<string, GeocodedAttractionCoord | null>;
+    };
+    const merged: Record<string, GeocodedAttractionCoord | null> = { ...cached };
+    for (const n of missing) {
+      merged[n] = data.coords?.[n] ?? null;
+    }
+    writeCachedAttractionCoords(destination.id, merged);
+    return merged;
+  } catch {
+    return cached;
+  }
 }

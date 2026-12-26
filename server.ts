@@ -1052,6 +1052,142 @@ export function createApiApp() {
     }
   });
 
+  // Free OpenStreetMap attraction geocoder (Photon) with proximity bias & 24h cache
+  const geocodeAttrCache = new Map<
+    string,
+    { expiresAt: number; payload: { lat: number; lng: number; displayName: string } | null }
+  >();
+  const GEOCODE_ATTR_TTL_MS = 24 * 60 * 60 * 1000;
+  const geocodeAttrSchema = z.object({
+    destinationId: z.string().min(1).max(120),
+    lat: z.number().finite().min(-90).max(90),
+    lng: z.number().finite().min(-180).max(180),
+    city: z.string().max(120).optional().default(''),
+    state: z.string().max(120).optional().default(''),
+    country: z.string().max(120).optional().default('India'),
+    names: z.array(z.string().min(1).max(160)).min(1).max(15),
+  });
+
+  const haversineKmServer = (lat1: number, lng1: number, lat2: number, lng2: number): number => {
+    const toRad = (deg: number) => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  };
+
+  const cleanAttrQueryServer = (raw: string): string =>
+    raw
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\s+(?:nearby|region|trail|viewpoint area|corridor)$/i, '')
+      .replace(/\s+across\s+the\s+.+$/i, '')
+      .replace(/\s+and\s+local\s+sights$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const hasSharedKeyword = (query: string, candidateName: string): boolean => {
+    const stop = new Set(['with', 'from', 'near', 'area', 'main', 'view', 'local', 'nearby', 'india']);
+    const qWords = query
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4 && !stop.has(w));
+    const cand = candidateName.toLowerCase();
+    return qWords.length > 0 && qWords.some((w) => cand.includes(w));
+  };
+
+  app.post('/api/geocode-attractions', async (req: Request, res: Response) => {
+    const parsed = geocodeAttrSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid attraction geocoding request.' });
+    }
+    const { destinationId, lat, lng, city, country, names } = parsed.data;
+    const coords: Record<string, { lat: number; lng: number; displayName: string } | null> = {};
+    const queue = Array.from(new Set(names.map((n) => n.trim()).filter(Boolean)));
+    const MAX_DIST_KM = 45;
+
+    const lookupOne = async (rawName: string) => {
+      const cacheKey = `${destinationId}:${rawName.toLowerCase()}`;
+      const hit = geocodeAttrCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        coords[rawName] = hit.payload;
+        return;
+      }
+      const cleaned = cleanAttrQueryServer(rawName);
+      if (!cleaned || cleaned.length < 3 || /heritage and local sights|scenic corridor/i.test(rawName)) {
+        coords[rawName] = null;
+        return;
+      }
+
+      const q = [cleaned, city, country].filter(Boolean).join(', ');
+      const url = new URL('https://photon.komoot.io/api/');
+      url.searchParams.set('q', q);
+      url.searchParams.set('lat', String(lat));
+      url.searchParams.set('lon', String(lng));
+      url.searchParams.set('limit', '3');
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      let resolved: { lat: number; lng: number; displayName: string } | null = null;
+      try {
+        const upstream = await fetch(url.toString(), {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'TravelMateAI/1.0', Accept: 'application/json' },
+        });
+        if (upstream.ok) {
+          const data = (await upstream.json()) as {
+            features?: Array<{
+              geometry?: { coordinates?: [number, number] };
+              properties?: { name?: string; city?: string; state?: string; osm_value?: string };
+            }>;
+          };
+          for (const f of data.features ?? []) {
+            const pair = f.geometry?.coordinates;
+            const props = f.properties ?? {};
+            if (!pair || pair.length < 2) continue;
+            const [fLng, fLat] = pair;
+            if (!Number.isFinite(fLat) || !Number.isFinite(fLng)) continue;
+            if (props.osm_value && ['city', 'state', 'country', 'administrative'].includes(props.osm_value)) {
+              continue;
+            }
+            const dist = haversineKmServer(lat, lng, fLat, fLng);
+            if (dist > MAX_DIST_KM) continue;
+            if (!props.name || !hasSharedKeyword(cleaned, props.name)) continue;
+            resolved = {
+              lat: Number(fLat.toFixed(6)),
+              lng: Number(fLng.toFixed(6)),
+              displayName: [props.name, props.city || city].filter(Boolean).join(', ').slice(0, 180),
+            };
+            break;
+          }
+        }
+      } catch {
+        resolved = null;
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      geocodeAttrCache.set(cacheKey, { expiresAt: Date.now() + GEOCODE_ATTR_TTL_MS, payload: resolved });
+      if (geocodeAttrCache.size > 1500) {
+        const oldest = geocodeAttrCache.keys().next().value;
+        if (oldest) geocodeAttrCache.delete(oldest);
+      }
+      coords[rawName] = resolved;
+    };
+
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
+      while (cursor < queue.length) {
+        const nextName = queue[cursor++];
+        if (nextName) await lookupOne(nextName);
+      }
+    });
+    await Promise.all(workers);
+
+    return res.json({ coords });
+  });
+
   // ---------------------------------------------------------
   // Optional WhatsApp Notification Proxy (Server-side only)
   // Default mode: In-app Firebase Admin Dashboard notifications.

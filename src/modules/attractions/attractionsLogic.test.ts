@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCombinedDestinationAttractions,
   buildHubSpokeConnections,
+  cleanAttractionSearchQuery,
   computeBoundsForLocations,
   computeImageBackupSummary,
   extractAddressPartsFromComponents,
@@ -12,6 +14,8 @@ import {
   haversineDistanceKm,
   inferBackupStatusFromUrl,
   inferIndiaRegionFromState,
+  isApproximateAttraction,
+  isDerivedAttraction,
   isQuotaOrAuthError,
   isSafeImageAssetUrl,
   planDestinationDelete,
@@ -273,5 +277,71 @@ describe('attractionsLogic', () => {
 
     assert.equal(isQuotaOrAuthError(new Error('429 RESOURCE_EXHAUSTED')), true);
     assert.equal(isQuotaOrAuthError(new Error('Network timeout')), false);
+  });
+
+  it('cleans descriptive attraction queries and combines all key attractions with the main destination', () => {
+    assert.equal(cleanAttractionSearchQuery('Mehtab Bagh across the Yamuna'), 'Mehtab Bagh');
+    assert.equal(cleanAttractionSearchQuery('Chowmahalla Palace nearby'), 'Chowmahalla Palace');
+    assert.equal(cleanAttractionSearchQuery('Rajmachi Fort trail'), 'Rajmachi Fort');
+
+    const dest = {
+      id: 'taj-mahal',
+      name: 'Taj Mahal',
+      category: 'historical-monuments' as const,
+      country: 'India',
+      state: 'Uttar Pradesh',
+      city: 'Agra',
+      latitude: 27.1751,
+      longitude: 78.0421,
+      attractions: [
+        'Main Mausoleum',
+        'Charbagh Gardens',
+        'Red Sandstone Mosque',
+        'Mehtab Bagh across the Yamuna',
+      ],
+    };
+
+    const published = [
+      makeAttraction({
+        id: 'pub-mosque',
+        parentDestinationId: 'taj-mahal',
+        name: 'Red Sandstone Mosque',
+        latitude: 27.1749,
+        longitude: 78.0408,
+      }),
+    ];
+
+    const combined = buildCombinedDestinationAttractions(dest, published, {
+      'Mehtab Bagh across the Yamuna': {
+        lat: 27.17905,
+        lng: 78.04208,
+        displayName: 'Mehtab Bagh, Agra',
+      },
+      // Intentionally out-of-range coord (>45 km away) must be rejected cleanly
+      'Charbagh Gardens': {
+        lat: 28.6139,
+        lng: 77.209,
+        displayName: 'Wrong City',
+      },
+    });
+
+    assert.equal(combined.length, 4);
+    assert.equal(combined[0].id, 'pub-mosque');
+    assert.equal(isDerivedAttraction(combined[0]), false);
+
+    const mehtab = combined.find((a) => a.name === 'Mehtab Bagh across the Yamuna');
+    assert.ok(mehtab);
+    assert.equal(mehtab.latitude, 27.17905);
+    assert.equal(isDerivedAttraction(mehtab), true);
+    assert.equal(isApproximateAttraction(mehtab), false);
+
+    const charbagh = combined.find((a) => a.name === 'Charbagh Gardens');
+    assert.ok(charbagh);
+    assert.equal(isApproximateAttraction(charbagh), true);
+    const dist = haversineDistanceKm(dest.latitude, dest.longitude, charbagh.latitude, charbagh.longitude);
+    assert.ok(dist > 0.2 && dist < 1.5, `Expected approx offset near Taj Mahal, got ${dist} km`);
+
+    const connections = buildHubSpokeConnections(dest, combined);
+    assert.equal(connections.length, 4);
   });
 });

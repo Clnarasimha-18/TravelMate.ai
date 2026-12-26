@@ -564,3 +564,160 @@ export function isQuotaOrAuthError(err: unknown): boolean {
   );
 }
 
+export const OSM_GEOCODED_PLACE_ID = 'osm-geocoded';
+export const APPROX_NEAR_MAIN_PLACE_ID = 'approx-near-main';
+
+export interface GeocodedAttractionCoord {
+  lat: number;
+  lng: number;
+  displayName?: string;
+}
+
+export function isDerivedAttraction(attraction: Pick<Attraction, 'placeId'>): boolean {
+  return (
+    attraction.placeId === OSM_GEOCODED_PLACE_ID ||
+    attraction.placeId === APPROX_NEAR_MAIN_PLACE_ID
+  );
+}
+
+export function isApproximateAttraction(attraction: Pick<Attraction, 'placeId'>): boolean {
+  return attraction.placeId === APPROX_NEAR_MAIN_PLACE_ID;
+}
+
+/**
+ * Normalizes a key-attraction label into a concise place query for free geocoding.
+ * Strips descriptive suffixes like "nearby", "across the Yamuna", "region", or "trail".
+ */
+export function cleanAttractionSearchQuery(rawName: string): string {
+  return rawName
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+(?:nearby|region|trail|viewpoint area|corridor)$/i, '')
+    .replace(/\s+across\s+the\s+.+$/i, '')
+    .replace(/\s+and\s+local\s+sights$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeAttractionKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/**
+ * Deterministic radial offset around the main destination pin so key attractions
+ * without verified geocoded coordinates remain visibly separated and connected
+ * via independent hub-and-spoke lines instead of stacking on top of the main pin.
+ */
+function offsetCoordinateKm(
+  lat: number,
+  lng: number,
+  distanceKm: number,
+  bearingRad: number,
+): LatLngPoint {
+  const earthKmPerDegLat = 111.32;
+  const cosLat = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const dLat = (distanceKm * Math.cos(bearingRad)) / earthKmPerDegLat;
+  const dLng = (distanceKm * Math.sin(bearingRad)) / (earthKmPerDegLat * cosLat);
+  return {
+    lat: Number((lat + dLat).toFixed(6)),
+    lng: Number((lng + dLng).toFixed(6)),
+  };
+}
+
+/**
+ * Combines admin-published attractions with every key attraction listed on a destination
+ * so ALL destinations immediately connect every key attraction to the main location pin.
+ * Priority:
+ *  1. Admin-published Supabase attractions (exact curated data & coords)
+ *  2. Free OpenStreetMap geocoded coordinates (within 45 km of the main location)
+ *  3. Deterministic radial placement right around the main location (flagged as approximate)
+ */
+export function buildCombinedDestinationAttractions(
+  destination: Pick<
+    Destination,
+    'id' | 'name' | 'category' | 'country' | 'state' | 'district' | 'city' | 'latitude' | 'longitude' | 'attractions'
+  >,
+  publishedAttractions: Attraction[],
+  geocodedByName: Record<string, GeocodedAttractionCoord | null | undefined> = {},
+): Attraction[] {
+  const result: Attraction[] = [...sortAttractionsByOrder(publishedAttractions)];
+  const existingKeys = new Set(result.map((a) => normalizeAttractionKey(a.name)));
+
+  const extraNames = (destination.attractions ?? [])
+    .map((n) => n.trim())
+    .filter((n) => n.length > 0 && !existingKeys.has(normalizeAttractionKey(n)));
+
+  if (extraNames.length === 0) {
+    return result;
+  }
+
+  const totalExtra = extraNames.length;
+  const baseOrder = result.length;
+
+  extraNames.forEach((label, idx) => {
+    const key = normalizeAttractionKey(label);
+    existingKeys.add(key);
+
+    const geocoded = geocodedByName[label] ?? geocodedByName[cleanAttractionSearchQuery(label)];
+    const hasValidGeo =
+      geocoded != null &&
+      validateGlobalCoordinates(geocoded.lat, geocoded.lng) &&
+      haversineDistanceKm(destination.latitude, destination.longitude, geocoded.lat, geocoded.lng) <= 45;
+
+    let coords: LatLngPoint;
+    let placeId: string;
+    let locationName: string;
+    let shortDescription: string;
+
+    if (hasValidGeo && geocoded) {
+      // Avoid exact pin overlap with the main destination star marker
+      const distFromMain = haversineDistanceKm(
+        destination.latitude,
+        destination.longitude,
+        geocoded.lat,
+        geocoded.lng,
+      );
+      if (distFromMain < 0.08) {
+        const angle = (idx / Math.max(1, totalExtra)) * Math.PI * 2 + Math.PI / 6;
+        coords = offsetCoordinateKm(destination.latitude, destination.longitude, 0.35, angle);
+        placeId = APPROX_NEAR_MAIN_PLACE_ID;
+        locationName = `Within ${destination.name} complex, ${destination.city}`;
+        shortDescription = `Part of the ${destination.name} landmark area in ${destination.city}.`;
+      } else {
+        coords = { lat: geocoded.lat, lng: geocoded.lng };
+        placeId = OSM_GEOCODED_PLACE_ID;
+        locationName = geocoded.displayName || `${label}, ${destination.city}`;
+        shortDescription = `Connected attraction located via OpenStreetMap near ${destination.name}.`;
+      }
+    } else {
+      const angle = (idx / Math.max(1, totalExtra)) * Math.PI * 2 + Math.PI / 4;
+      const radiusKm = 0.45 + (idx % 2) * 0.28;
+      coords = offsetCoordinateKm(destination.latitude, destination.longitude, radiusKm, angle);
+      placeId = APPROX_NEAR_MAIN_PLACE_ID;
+      locationName = `Near ${destination.name}, ${destination.city} (approx. area)`;
+      shortDescription = `Key attraction connected to ${destination.name}. Approximate pin near the main landmark.`;
+    }
+
+    result.push({
+      id: `key-${slugifySafeId(destination.id, 'dest')}-${slugifySafeId(label, `spot-${idx + 1}`)}`,
+      parentDestinationId: destination.id,
+      name: label,
+      category: destination.category,
+      shortDescription,
+      description: shortDescription,
+      country: destination.country || 'India',
+      state: destination.state || '',
+      district: destination.district,
+      city: destination.city || destination.name,
+      locationName,
+      latitude: coords.lat,
+      longitude: coords.lng,
+      placeId,
+      galleryUrls: [],
+      displayOrder: baseOrder + idx,
+      status: 'published',
+    });
+  });
+
+  return result;
+}
+

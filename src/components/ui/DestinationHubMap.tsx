@@ -35,6 +35,7 @@ import {
   getGoogleMapsDirectionsUrl,
   getRouteSpokeColor,
   getTransportModeLabel,
+  isApproximateAttraction,
   isQuotaOrAuthError,
   projectPointsToViewport,
   resolveLocalizedField,
@@ -542,6 +543,7 @@ function FallbackHubSpokeCanvas({
   connections,
   selectedAttractionId,
   mainInfoOpen,
+  fitAllToken,
   onSelectAttraction,
   onSelectMain,
 }: {
@@ -550,6 +552,7 @@ function FallbackHubSpokeCanvas({
   connections: HubSpokeConnection[];
   selectedAttractionId: string | null;
   mainInfoOpen: boolean;
+  fitAllToken: number;
   onSelectAttraction: (id: string | null) => void;
   onSelectMain: () => void;
 }) {
@@ -577,6 +580,7 @@ function FallbackHubSpokeCanvas({
       const attr = attractions.find((a) => a.id === conn.attractionId);
       const isSelected = conn.attractionId === selectedAttractionId;
       const style = getRouteSpokeColor(idx, isSelected, hasSelection);
+      const isApprox = attr ? isApproximateAttraction(attr) : false;
       const name = attr
         ? td(resolveLocalizedField(attr.translations, languageCode, 'name', attr.name))
         : conn.attractionId;
@@ -585,7 +589,9 @@ function FallbackHubSpokeCanvas({
         lat: conn.destination.lat,
         lng: conn.destination.lng,
         title: name,
-        subtitle: `~${formatDistanceKm(conn.straightLineKm)} ${td('straight-line')}`,
+        subtitle: isApprox
+          ? td('Approximate area near main destination')
+          : `~${formatDistanceKm(conn.straightLineKm)} ${td('straight-line')}`,
         kind: 'attraction',
         color: isSelected ? '#e11d48' : style.color,
         label: formatNumber(idx + 1),
@@ -629,6 +635,14 @@ function FallbackHubSpokeCanvas({
     });
   }, [connections, destination.latitude, destination.longitude, selectedAttractionId, hasSelection, onSelectAttraction]);
 
+  const coordsSignature = useMemo(
+    () =>
+      connections
+        .map((c) => `${c.destination.lat.toFixed(4)},${c.destination.lng.toFixed(4)}`)
+        .join('|'),
+    [connections],
+  );
+
   return (
     <div className="relative" data-testid="hub-map-osm">
       <FreeInteractiveMap
@@ -636,14 +650,14 @@ function FallbackHubSpokeCanvas({
         zoom={13}
         markers={markers}
         polylines={polylines}
-        fitBoundsKey={`${destination.id}:${connections.length}`}
+        fitBoundsKey={`${destination.id}:${fitAllToken}:${coordsSignature}`}
         className="h-[380px] w-full sm:h-[460px] lg:h-[520px]"
         ariaLabel={`${td('Interactive OpenStreetMap for')} ${td(destination.name)}`}
       />
 
       {connections.length === 0 && (
         <div className="pointer-events-none absolute right-4 bottom-8 left-4 z-20 mx-auto max-w-md rounded-lg border border-line bg-surface/95 px-3.5 py-2 text-center text-xs text-ink-muted shadow-sm backdrop-blur-sm">
-          {td('No published key attractions are linked to this destination yet. Add attractions in the Admin Dashboard to connect them here.')}
+          {td('No key attractions are linked to this destination yet. Add attractions in the Admin Dashboard to connect them here.')}
         </div>
       )}
     </div>
@@ -737,11 +751,17 @@ export function DestinationHubMap({
   ];
 
   const directionsUrl = selectedAttraction
-    ? getGoogleMapsDirectionsUrl(
-        { lat: destination.latitude, lng: destination.longitude },
-        { lat: selectedAttraction.latitude, lng: selectedAttraction.longitude },
-        transportMode,
-      )
+    ? isApproximateAttraction(selectedAttraction)
+      ? `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(
+          `${destination.latitude},${destination.longitude}`,
+        )}&destination=${encodeURIComponent(
+          `${selectedAttraction.name}, ${destination.city}, ${destination.state}`,
+        )}&travelmode=${transportMode.toLowerCase()}`
+      : getGoogleMapsDirectionsUrl(
+          { lat: destination.latitude, lng: destination.longitude },
+          { lat: selectedAttraction.latitude, lng: selectedAttraction.longitude },
+          transportMode,
+        )
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
         `${destination.latitude},${destination.longitude}`,
       )}`;
@@ -774,7 +794,7 @@ export function DestinationHubMap({
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-ink-muted sm:text-sm">
             {td(
-              'Every published attraction connects directly to the main destination. Click any marker, route line, or attraction card to view its individual route details.',
+              'Every key attraction connects directly to the main destination. Click any marker, route line, or attraction card to inspect its location and directions.',
             )}
           </p>
         </div>
@@ -1022,6 +1042,7 @@ export function DestinationHubMap({
           connections={connections}
           selectedAttractionId={selectedAttractionId}
           mainInfoOpen={mainInfoOpen}
+          fitAllToken={fitAllToken}
           onSelectAttraction={handleSelectAttraction}
           onSelectMain={handleSelectMain}
         />
@@ -1081,10 +1102,12 @@ export function DestinationHubMap({
                     <span>{td('Calculating road distance & travel time...')}</span>
                   ) : (
                     <>
-                      <span className="font-medium text-amber-700 dark:text-amber-300">
-                        {td('Live road route unavailable')}
+                      <span className="font-medium text-ink-muted">
+                        {isApproximateAttraction(selectedAttraction)
+                          ? td('Approximate area pin near main destination')
+                          : td('OpenStreetMap location pin')}
                       </span>
-                      {selectedConnection && (
+                      {selectedConnection && !isApproximateAttraction(selectedAttraction) && (
                         <span>
                           {td('Straight-line distance')}: ~
                           {formatDistanceKm(selectedConnection.straightLineKm)}
@@ -1184,7 +1207,9 @@ export function DestinationHubMap({
             const distText =
               route?.source === 'google-routes' && route.distanceMeters !== null
                 ? formatDistanceKm(route.distanceMeters / 1000)
-                : `~${formatDistanceKm(conn.straightLineKm)}`;
+                : isApproximateAttraction(attr)
+                  ? td('approx.')
+                  : `~${formatDistanceKm(conn.straightLineKm)}`;
 
             return (
               <button
@@ -1228,14 +1253,16 @@ export function DestinationHubMap({
           </span>
           <span>{td('Key attractions')} ({formatNumber(connections.length)})</span>
         </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-1 w-6 rounded-full bg-teal-700" />
-          <span>{td('Main → Attraction road route')}{hasLiveRoadRoutes ? '' : ` (${td('requires API key')})`}</span>
-        </span>
+        {hasLiveRoadRoutes && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-1 w-6 rounded-full bg-teal-700" />
+            <span>{td('Main → Attraction road route')}</span>
+          </span>
+        )}
         {hasStraightLineFallback && (
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block w-6 border-t-2 border-dashed border-amber-600" />
-            <span>{td('Straight-line connection (route unavailable)')}</span>
+            <span>{td('Main → Attraction connection')}</span>
           </span>
         )}
         <span className="inline-flex items-center gap-1.5">

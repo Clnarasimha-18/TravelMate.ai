@@ -31,11 +31,16 @@ import { DestinationHubMap } from '../components/ui/DestinationHubMap';
 import { DestinationAttractionsSection } from '../components/ui/DestinationAttractionsSection';
 import { WeatherForecastCard } from '../modules/weather/WeatherForecastCard';
 import { EmptyState } from '../components/ui/EmptyState';
-import { fetchPublishedAttractionsForDestination } from '../modules/attractions/attractionsService';
 import {
+  fetchGeocodedAttractionCoords,
+  fetchPublishedAttractionsForDestination,
+} from '../modules/attractions/attractionsService';
+import {
+  buildCombinedDestinationAttractions,
   resolveLocalizedField,
   type AttractionRouteData,
   type AttractionTransportMode,
+  type GeocodedAttractionCoord,
 } from '../modules/attractions/attractionsLogic';
 import type { Attraction } from '../types/domain';
 
@@ -72,6 +77,7 @@ export function DestinationDetailPage() {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [linkedAttractions, setLinkedAttractions] = useState<Attraction[]>([]);
+  const [geocodedCoords, setGeocodedCoords] = useState<Record<string, GeocodedAttractionCoord | null>>({});
   const [attractionsLoading, setAttractionsLoading] = useState(false);
   const [selectedAttractionId, setSelectedAttractionId] = useState<string | null>(null);
   const [transportMode, setTransportMode] = useState<AttractionTransportMode>('DRIVING');
@@ -92,16 +98,28 @@ export function DestinationDetailPage() {
   useEffect(() => {
     if (!destination) {
       setLinkedAttractions([]);
+      setGeocodedCoords({});
       return;
     }
     let active = true;
     setAttractionsLoading(true);
     setSelectedAttractionId(null);
     setRoutesByAttractionId({});
+    setGeocodedCoords({});
     fetchPublishedAttractionsForDestination(destination.id)
       .then((items) => {
         if (!active) return;
         setLinkedAttractions(items);
+        const existingNames = new Set(items.map((i) => i.name.toLowerCase().trim()));
+        const toGeocode = (destination.attractions ?? []).filter(
+          (name) => name.trim() && !existingNames.has(name.toLowerCase().trim()),
+        );
+        if (toGeocode.length > 0) {
+          void fetchGeocodedAttractionCoords(destination, toGeocode).then((resolved) => {
+            if (!active) return;
+            setGeocodedCoords(resolved);
+          });
+        }
       })
       .catch(() => {
         if (!active) return;
@@ -115,6 +133,11 @@ export function DestinationDetailPage() {
       active = false;
     };
   }, [destination?.id]);
+
+  const combinedAttractions = useMemo(() => {
+    if (!destination) return [];
+    return buildCombinedDestinationAttractions(destination, linkedAttractions, geocodedCoords);
+  }, [destination, linkedAttractions, geocodedCoords]);
 
   const scrollToMap = () => {
     mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -409,7 +432,7 @@ export function DestinationDetailPage() {
       <div ref={mapSectionRef} className="mt-10 scroll-mt-20">
         <DestinationHubMap
           destination={destination}
-          attractions={linkedAttractions}
+          attractions={combinedAttractions}
           attractionsLoading={attractionsLoading}
           selectedAttractionId={selectedAttractionId}
           transportMode={transportMode}
@@ -469,7 +492,7 @@ export function DestinationDetailPage() {
 
           <DestinationAttractionsSection
             destination={destination}
-            attractions={linkedAttractions}
+            attractions={combinedAttractions}
             loading={attractionsLoading}
             selectedAttractionId={selectedAttractionId}
             transportMode={transportMode}
@@ -593,7 +616,7 @@ export function DestinationDetailPage() {
           <DestinationLocationMap
             destination={destination}
             nearbyDestinations={nearest}
-            linkedAttractions={linkedAttractions}
+            linkedAttractions={combinedAttractions}
             onJumpToFullMap={scrollToMap}
           />
 
