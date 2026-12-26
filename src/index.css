@@ -99,6 +99,41 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* OpenStreetMap (Leaflet) theme harmonization */
+.tm-osm-container {
+  z-index: 0;
+}
+
+.tm-osm-container .leaflet-pane,
+.tm-osm-container .leaflet-top,
+.tm-osm-container .leaflet-bottom {
+  z-index: 10;
+}
+
+.tm-osm-dark .leaflet-tile-pane {
+  filter: invert(92%) hue-rotate(180deg) brightness(0.92) contrast(0.92) saturate(0.85);
+}
+
+.tm-osm-container .tm-leaflet-pin {
+  background: transparent;
+  border: none;
+}
+
+.tm-osm-container .leaflet-control-attribution {
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.8);
+  color: #334155;
+}
+
+.tm-osm-dark .leaflet-control-attribution {
+  background: rgba(16, 21, 19, 0.82);
+  color: #cbc6bb;
+}
+
+.tm-osm-dark .leaflet-control-attribution a {
+  color: #83cfa7;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

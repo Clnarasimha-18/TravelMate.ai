@@ -7,6 +7,7 @@ import {
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
 import { AlertCircle, CheckCircle2, Globe, MapPin, Search } from 'lucide-react';
+import { FreeInteractiveMap } from '../../components/ui/FreeInteractiveMap';
 import type { Destination } from '../../types/domain';
 import { useTheme } from '../theme/ThemeContext';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -406,14 +407,29 @@ export function LocationPickerMap({
               </div>
             )}
           </div>
-          <div className="flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200">
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>
-              {td('Live Google Places autocomplete & draggable map require')}{' '}
-              <code className="rounded bg-black/10 px-1 font-mono text-[11px]">VITE_GOOGLE_MAPS_API_KEY</code>.{' '}
-              {td('You can still pick verified catalog locations above or fine-tune coordinates below.')}
-            </span>
-          </div>
+          <FreeInteractiveMap
+            center={{ lat: safeLat, lng: safeLng }}
+            zoom={12}
+            markers={[
+              {
+                id: 'picked-pin',
+                lat: safeLat,
+                lng: safeLng,
+                title: value.placeName || td('Selected location'),
+                subtitle: `${safeLat.toFixed(4)}°, ${safeLng.toFixed(4)}°`,
+                kind: 'primary',
+                color: '#047857',
+                label: '★',
+              },
+            ]}
+            onMapClick={(lat, lng) => emitCoordsUpdate(lat, lng)}
+            fitBoundsKey={`${safeLat},${safeLng}`}
+            className="h-[260px] w-full"
+            ariaLabel={td('Click map to pick coordinates')}
+          />
+          <p className="text-[11px] text-ink-subtle">
+            {td('Click anywhere on the OpenStreetMap above to set exact coordinates, or pick a catalog location.')}
+          </p>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-[11px] font-medium text-ink-muted">{td('Latitude')}</label>

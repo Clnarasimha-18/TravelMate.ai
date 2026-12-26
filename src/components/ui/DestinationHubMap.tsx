@@ -8,6 +8,7 @@ import {
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
 import { Link } from 'react-router-dom';
+import { FreeInteractiveMap, type FreeMapMarker, type FreeMapPolyline } from './FreeInteractiveMap';
 import {
   AlertTriangle,
   Bus,
@@ -553,279 +554,96 @@ function FallbackHubSpokeCanvas({
   onSelectMain: () => void;
 }) {
   const { td, languageCode, formatDistanceKm, formatNumber } = useLanguage();
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
-
-  const allPoints = useMemo(
-    () => [
-      { lat: destination.latitude, lng: destination.longitude },
-      ...connections.map((c) => c.destination),
-    ],
-    [destination.latitude, destination.longitude, connections],
-  );
-
-  const project = useMemo(
-    () => projectPointsToViewport(allPoints, SVG_WIDTH, SVG_HEIGHT, SVG_PADDING),
-    [allPoints],
-  );
-
-  const mainXY = project({ lat: destination.latitude, lng: destination.longitude });
   const hasSelection = selectedAttractionId !== null;
-  const activeId = hoveredId ?? selectedAttractionId;
+
+  const markers = useMemo<FreeMapMarker[]>(() => {
+    const destName = td(
+      resolveLocalizedField(destination.translations, languageCode, 'name', destination.name),
+    );
+    const mainMarker: FreeMapMarker = {
+      id: `dest-${destination.id}`,
+      lat: destination.latitude,
+      lng: destination.longitude,
+      title: destName,
+      subtitle: `${td(destination.city)}, ${td(destination.state)}`,
+      kind: 'primary',
+      color: '#047857',
+      label: '★',
+      selected: mainInfoOpen,
+      onClick: onSelectMain,
+    };
+
+    const attrMarkers: FreeMapMarker[] = connections.map((conn, idx) => {
+      const attr = attractions.find((a) => a.id === conn.attractionId);
+      const isSelected = conn.attractionId === selectedAttractionId;
+      const style = getRouteSpokeColor(idx, isSelected, hasSelection);
+      const name = attr
+        ? td(resolveLocalizedField(attr.translations, languageCode, 'name', attr.name))
+        : conn.attractionId;
+      return {
+        id: conn.attractionId,
+        lat: conn.destination.lat,
+        lng: conn.destination.lng,
+        title: name,
+        subtitle: `~${formatDistanceKm(conn.straightLineKm)} ${td('straight-line')}`,
+        kind: 'attraction',
+        color: isSelected ? '#e11d48' : style.color,
+        label: formatNumber(idx + 1),
+        selected: isSelected,
+        onClick: () => onSelectAttraction(conn.attractionId),
+      };
+    });
+
+    return [mainMarker, ...attrMarkers];
+  }, [
+    destination,
+    attractions,
+    connections,
+    selectedAttractionId,
+    mainInfoOpen,
+    hasSelection,
+    languageCode,
+    td,
+    formatDistanceKm,
+    formatNumber,
+    onSelectMain,
+    onSelectAttraction,
+  ]);
+
+  const polylines = useMemo<FreeMapPolyline[]>(() => {
+    return connections.map((conn, idx) => {
+      const isSelected = conn.attractionId === selectedAttractionId;
+      const style = getRouteSpokeColor(idx, isSelected, hasSelection);
+      return {
+        id: conn.id,
+        points: [
+          { lat: destination.latitude, lng: destination.longitude },
+          conn.destination,
+        ],
+        color: style.color,
+        weight: style.weight,
+        opacity: style.opacity,
+        dashed: true,
+        onClick: () => onSelectAttraction(conn.attractionId),
+      };
+    });
+  }, [connections, destination.latitude, destination.longitude, selectedAttractionId, hasSelection, onSelectAttraction]);
 
   return (
-    <div
-      className="relative h-[380px] w-full overflow-hidden rounded-xl border border-line bg-gradient-to-b from-canvas to-surface-muted sm:h-[460px] lg:h-[520px]"
-      data-testid="hub-map-svg-fallback"
-    >
-      {/* Honest API notice badge */}
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex max-w-[calc(100%-6rem)] items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/95 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 shadow-sm backdrop-blur-sm dark:border-amber-500/40 dark:bg-amber-950/90 dark:text-amber-100">
-        <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span className="truncate">
-          {td('Straight-line preview map — add VITE_GOOGLE_MAPS_API_KEY for live road routes.')}
-        </span>
-      </div>
-
-      {/* Compass indicator */}
-      <div
-        className="pointer-events-none absolute top-3 right-3 z-10 flex h-9 w-9 flex-col items-center justify-center rounded-full border border-line bg-surface/90 text-[10px] font-bold text-ink shadow-sm backdrop-blur-sm"
-        aria-hidden="true"
-      >
-        <span className="leading-none text-gold">N</span>
-        <Compass className="h-3.5 w-3.5 text-ink-muted" />
-      </div>
-
-      <svg
-        viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-        preserveAspectRatio="xMidYMid meet"
-        role="img"
-        aria-label={`${td('Interactive hub-and-spoke connection map for')} ${td(destination.name)}`}
-        className="h-full w-full select-none"
-      >
-        <defs>
-          <pattern id="hubGrid" width="60" height="60" patternUnits="userSpaceOnUse">
-            <path
-              d="M 60 0 L 0 0 0 60"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="0.8"
-              className="text-line/60"
-            />
-          </pattern>
-        </defs>
-
-        <rect width={SVG_WIDTH} height={SVG_HEIGHT} fill="url(#hubGrid)" />
-
-        {/* Subtle radial distance rings centered on main destination */}
-        {[90, 180, 270].map((r) => (
-          <circle
-            key={r}
-            cx={mainXY.x}
-            cy={mainXY.y}
-            r={r}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1"
-            strokeDasharray="3 6"
-            className="text-line/55"
-          />
-        ))}
-
-        {/* Independent Hub-and-Spoke Lines: Main Destination -> Each Attraction */}
-        {connections.map((conn, idx) => {
-          const targetXY = project(conn.destination);
-          const isSelected = conn.attractionId === selectedAttractionId;
-          const isHovered = conn.attractionId === hoveredId;
-          const style = getRouteSpokeColor(idx, isSelected, hasSelection);
-          const attr = attractions.find((a) => a.id === conn.attractionId);
-          const midX = (mainXY.x + targetXY.x) / 2;
-          const midY = (mainXY.y + targetXY.y) / 2;
-
-          return (
-            <g key={conn.id} data-spoke-id={conn.id}>
-              {/* Wider transparent hit target for easy click/tap selection */}
-              <line
-                x1={mainXY.x}
-                y1={mainXY.y}
-                x2={targetXY.x}
-                y2={targetXY.y}
-                stroke="transparent"
-                strokeWidth="18"
-                className="cursor-pointer"
-                onClick={() => onSelectAttraction(conn.attractionId)}
-                onMouseEnter={() => setHoveredId(conn.attractionId)}
-                onMouseLeave={() => setHoveredId(null)}
-              />
-              <line
-                x1={mainXY.x}
-                y1={mainXY.y}
-                x2={targetXY.x}
-                y2={targetXY.y}
-                stroke={isHovered && !isSelected ? '#d97706' : style.color}
-                strokeWidth={isHovered && !isSelected ? style.weight + 1 : style.weight}
-                strokeOpacity={isHovered ? 1 : style.opacity}
-                strokeDasharray="8 7"
-                strokeLinecap="round"
-                className="pointer-events-none transition-opacity"
-              />
-              {(isSelected || isHovered || connections.length <= 6) && (
-                <g className="pointer-events-none">
-                  <rect
-                    x={midX - 30}
-                    y={midY - 10}
-                    width="60"
-                    height="20"
-                    rx="10"
-                    className="fill-surface/95 stroke-line"
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={midX}
-                    y={midY + 3.5}
-                    textAnchor="middle"
-                    className="fill-ink font-mono text-[10px] font-semibold"
-                  >
-                    ~{formatDistanceKm(conn.straightLineKm)}
-                  </text>
-                </g>
-              )}
-              {attr && (
-                <title>
-                  {td(destination.name)} → {td(resolveLocalizedField(attr.translations, languageCode, 'name', attr.name))} (~{formatDistanceKm(conn.straightLineKm)} {td('straight-line')})
-                </title>
-              )}
-            </g>
-          );
-        })}
-
-        {/* Attraction Nodes */}
-        {connections.map((conn, idx) => {
-          const targetXY = project(conn.destination);
-          const attr = attractions.find((a) => a.id === conn.attractionId);
-          if (!attr) return null;
-          const localizedName = resolveLocalizedField(attr.translations, languageCode, 'name', attr.name);
-          const isSelected = conn.attractionId === selectedAttractionId;
-          const isHovered = conn.attractionId === hoveredId;
-          const showLabel = isSelected || isHovered || connections.length <= 10;
-          const labelY = targetXY.y > mainXY.y ? targetXY.y + 28 : targetXY.y - 21;
-
-          return (
-            <g
-              key={`node-${attr.id}`}
-              className="cursor-pointer"
-              onClick={() => onSelectAttraction(attr.id)}
-              onMouseEnter={() => setHoveredId(conn.attractionId)}
-              onMouseLeave={() => setHoveredId(null)}
-              role="button"
-              tabIndex={0}
-              aria-label={`${idx + 1}. ${td(localizedName)}`}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectAttraction(attr.id);
-                }
-              }}
-            >
-              {(isSelected || isHovered) && (
-                <circle
-                  cx={targetXY.x}
-                  cy={targetXY.y}
-                  r={isSelected ? 22 : 19}
-                  className={isSelected ? 'fill-rose-500/20' : 'fill-amber-500/20'}
-                />
-              )}
-              <circle
-                cx={targetXY.x}
-                cy={targetXY.y}
-                r={isSelected ? 15 : 13}
-                className={isSelected ? 'fill-rose-600 stroke-white' : 'fill-amber-600 stroke-white'}
-                strokeWidth="3"
-              />
-              <text
-                x={targetXY.x}
-                y={targetXY.y + 4}
-                textAnchor="middle"
-                className="fill-white text-[11px] font-bold"
-              >
-                {formatNumber(idx + 1)}
-              </text>
-              {showLabel && (
-                <text
-                  x={targetXY.x}
-                  y={Math.min(SVG_HEIGHT - 16, Math.max(18, labelY))}
-                  textAnchor="middle"
-                  className="fill-ink text-[11px] font-semibold"
-                  style={{ paintOrder: 'stroke', stroke: 'var(--color-surface, #fff)', strokeWidth: '4px' }}
-                >
-                  {td(localizedName).slice(0, 26)}
-                </text>
-              )}
-            </g>
-          );
-        })}
-
-        {/* Main Destination Node */}
-        <g
-          className="cursor-pointer"
-          onClick={onSelectMain}
-          role="button"
-          tabIndex={0}
-          aria-label={`${td('Main destination')}: ${td(destination.name)}`}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onSelectMain();
-            }
-          }}
-        >
-          <circle
-            cx={mainXY.x}
-            cy={mainXY.y}
-            r={mainInfoOpen ? 30 : 26}
-            className="fill-emerald-600/20"
-          />
-          <circle
-            cx={mainXY.x}
-            cy={mainXY.y}
-            r="17"
-            className="fill-emerald-700 stroke-white"
-            strokeWidth="3.5"
-          />
-          <text
-            x={mainXY.x}
-            y={mainXY.y + 5.5}
-            textAnchor="middle"
-            className="fill-white text-[15px] font-bold"
-          >
-            ★
-          </text>
-          <text
-            x={mainXY.x}
-            y={Math.min(SVG_HEIGHT - 14, mainXY.y + 34)}
-            textAnchor="middle"
-            className="fill-emerald-800 dark:fill-emerald-200 text-[12px] font-bold"
-            style={{ paintOrder: 'stroke', stroke: 'var(--color-surface, #fff)', strokeWidth: '4px' }}
-          >
-            {td(resolveLocalizedField(destination.translations, languageCode, 'name', destination.name))}
-          </text>
-        </g>
-      </svg>
+    <div className="relative" data-testid="hub-map-osm">
+      <FreeInteractiveMap
+        center={{ lat: destination.latitude, lng: destination.longitude }}
+        zoom={13}
+        markers={markers}
+        polylines={polylines}
+        fitBoundsKey={`${destination.id}:${connections.length}`}
+        className="h-[380px] w-full sm:h-[460px] lg:h-[520px]"
+        ariaLabel={`${td('Interactive OpenStreetMap for')} ${td(destination.name)}`}
+      />
 
       {connections.length === 0 && (
-        <div className="pointer-events-none absolute right-4 bottom-4 left-4 mx-auto max-w-md rounded-lg border border-line bg-surface/95 px-3.5 py-2 text-center text-xs text-ink-muted shadow-sm backdrop-blur-sm">
-          {td('No published key attractions with verified coordinates are linked to this destination yet. When an admin adds attractions, each will connect independently to the main destination.')}
-        </div>
-      )}
-
-      {activeId && connections.length > 10 && (
-        <div className="pointer-events-none absolute right-3 bottom-3 rounded-lg border border-line bg-surface/95 px-2.5 py-1.5 text-xs font-medium text-ink shadow-sm backdrop-blur-sm">
-          {td(
-            resolveLocalizedField(
-              attractions.find((a) => a.id === activeId)?.translations,
-              languageCode,
-              'name',
-              attractions.find((a) => a.id === activeId)?.name ?? '',
-            ),
-          )}
+        <div className="pointer-events-none absolute right-4 bottom-8 left-4 z-20 mx-auto max-w-md rounded-lg border border-line bg-surface/95 px-3.5 py-2 text-center text-xs text-ink-muted shadow-sm backdrop-blur-sm">
+          {td('No published key attractions are linked to this destination yet. Add attractions in the Admin Dashboard to connect them here.')}
         </div>
       )}
     </div>

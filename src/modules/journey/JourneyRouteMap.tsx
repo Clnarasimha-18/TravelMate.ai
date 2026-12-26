@@ -8,6 +8,7 @@ import {
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
 import { AlertTriangle, Compass, Navigation, Route as RouteIcon } from 'lucide-react';
+import { FreeInteractiveMap, type FreeMapMarker, type FreeMapPolyline } from '../../components/ui/FreeInteractiveMap';
 import type { JourneyStop, JourneyTravelMode, RouteLegInfo } from '../../types/domain';
 import { useTheme } from '../theme/ThemeContext';
 import {
@@ -347,16 +348,49 @@ export function JourneyRouteMap({
   const centerLng = allStops.reduce((s, p) => s + p.lng, 0) / Math.max(allStops.length, 1);
 
   if (!apiKey) {
+    const osmMarkers: FreeMapMarker[] = allStops.map((stop, idx) => {
+      const isStart = idx === 0;
+      const isEnd = idx === allStops.length - 1;
+      return {
+        id: stop.id || `stop-${idx}`,
+        lat: stop.lat,
+        lng: stop.lng,
+        title: stop.name,
+        subtitle: isStart
+          ? td('Starting point')
+          : isEnd
+            ? td('Final destination')
+            : `${td('Stop')} ${idx}`,
+        label: isStart ? 'S' : isEnd ? 'E' : String(idx),
+        color: isStart ? '#047857' : isEnd ? '#b45309' : '#2563eb',
+        kind: isStart || isEnd ? 'primary' : 'stop',
+      };
+    });
+
+    const osmPolylines: FreeMapPolyline[] =
+      allStops.length >= 2
+        ? [
+            {
+              id: 'journey-route',
+              points: allStops.map((s) => ({ lat: s.lat, lng: s.lng })),
+              color: '#2f7354',
+              weight: 3.5,
+              opacity: 0.85,
+              dashed: true,
+            },
+          ]
+        : [];
+
     return (
-      <div className={`flex flex-col items-center justify-center rounded-xl border border-line bg-surface p-6 text-center ${heightClass}`}>
-        <Compass className="h-8 w-8 text-accent" />
-        <h3 className="mt-3 font-display text-base font-semibold text-ink">
-          {td('Google Maps API key required for live road routing')}
-        </h3>
-        <p className="mt-1.5 max-w-md text-sm text-ink-muted">
-          {td('Set')} <code className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-xs">VITE_GOOGLE_MAPS_API_KEY</code> {td('in your environment to render interactive maps, polylines, and live travel times. Straight-line leg distances are shown below in the meantime.')}
-        </p>
-      </div>
+      <FreeInteractiveMap
+        center={{ lat: centerLat, lng: centerLng }}
+        zoom={6}
+        markers={osmMarkers}
+        polylines={osmPolylines}
+        fitBoundsKey={allStops.map((s) => `${s.lat},${s.lng}`).join('|')}
+        className={`w-full ${heightClass}`}
+        ariaLabel={td('Interactive OpenStreetMap journey route')}
+      />
     );
   }
 
