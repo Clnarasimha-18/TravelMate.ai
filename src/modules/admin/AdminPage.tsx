@@ -49,6 +49,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { slugifyDestinationName } from '../destinations/repository';
 import { LocationPickerMap, type PickedLocation } from './LocationPickerMap';
 import { AttractionManager } from './AttractionManager';
+import { FreeInteractiveMap, type FreeMapMarker } from '../../components/ui/FreeInteractiveMap';
 import {
   computeImageBackupSummary,
   inferBackupStatusFromUrl,
@@ -408,6 +409,36 @@ export function AdminPage() {
     return record;
   }, [backups]);
 
+  const pendingPlaceSuggestions = useMemo(
+    () => placeSuggestions.filter((s) => s.status === 'pending'),
+    [placeSuggestions],
+  );
+  const pendingPlaceSuggestionsCount = pendingPlaceSuggestions.length;
+
+  const adminOverviewMarkers = useMemo<FreeMapMarker[]>(() => {
+    const destMarkers: FreeMapMarker[] = destinations.map((d) => ({
+      id: `dest-${d.id}`,
+      lat: d.latitude,
+      lng: d.longitude,
+      title: d.name,
+      subtitle: `${d.city}, ${d.state}`,
+      kind: 'primary',
+      color: '#047857',
+      label: '★',
+    }));
+    const attrMarkers: FreeMapMarker[] = attractions.map((a) => ({
+      id: `attr-${a.id}`,
+      lat: a.latitude,
+      lng: a.longitude,
+      title: a.name,
+      subtitle: `${a.city}, ${a.state}`,
+      kind: 'attraction',
+      color: '#d97706',
+      label: '●',
+    }));
+    return [...destMarkers, ...attrMarkers];
+  }, [destinations, attractions]);
+
   // Live server-side check when opening /admin so expired/revoked sessions lose access immediately.
   useEffect(() => {
     if (!authReady || !user || !user.emailVerified) return;
@@ -672,12 +703,6 @@ export function AdminPage() {
     updateDestination({ ...dest, imageUrl: backupUrl, updatedAt: new Date().toISOString() });
     setBanner({ type: 'ok', text: `${td('Restored backup image for')} "${dest.name}".` });
   };
-
-  const pendingPlaceSuggestions = useMemo(
-    () => placeSuggestions.filter((s) => s.status === 'pending'),
-    [placeSuggestions],
-  );
-  const pendingPlaceSuggestionsCount = pendingPlaceSuggestions.length;
 
   const NAV_ITEMS: Array<{ id: AdminSection; label: string; icon: typeof LayoutDashboard; badge?: number }> = [
     { id: 'overview', label: td('Dashboard Overview'), icon: LayoutDashboard },
@@ -1740,9 +1765,14 @@ export function AdminPage() {
                   </APIProvider>
                 </div>
               ) : (
-                <div className="rounded-lg border border-amber-300/60 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200">
-                  {td('Set VITE_GOOGLE_MAPS_API_KEY to view the interactive multi-marker overview map. Coordinate lists remain editable in Add/Edit Destination and Manage Key Attractions.')}
-                </div>
+                <FreeInteractiveMap
+                  center={{ lat: 20.5937, lng: 78.9629 }}
+                  zoom={5}
+                  markers={adminOverviewMarkers}
+                  fitBoundsKey={`${destinations.length}:${attractions.length}`}
+                  className="h-[460px] w-full"
+                  ariaLabel={td('All destinations and linked key attractions map')}
+                />
               )}
               <div className="flex flex-wrap items-center gap-4 text-xs text-ink-muted">
                 <span className="inline-flex items-center gap-1.5">
