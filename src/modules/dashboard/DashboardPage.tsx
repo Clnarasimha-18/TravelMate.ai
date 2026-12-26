@@ -787,7 +787,7 @@ export function DashboardPage() {
             }}
             className="space-y-5 rounded-xl border border-line bg-surface p-6 lg:col-span-7"
           >
-            {/* Account & Cloud Firestore Sync Panel */}
+            {/* Account & Supabase Sync Panel */}
             <div className="rounded-xl border border-line bg-surface-muted p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">

@@ -313,7 +313,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         travellers: 2,
         budgetLevel: 'Moderate',
         status: 'Planning',
-        notes: 'Starter saved trip (local). Sign in to sync journeys & favourites to Cloud Firestore.',
+        notes: 'Starter saved trip (local). Sign in to sync journeys & favourites to Supabase.',
         createdAt: '2026-12-01T09:00:00.000Z',
       },
     ]),

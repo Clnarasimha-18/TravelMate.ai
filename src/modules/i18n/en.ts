@@ -216,7 +216,7 @@ export const EN_TRANSLATIONS: TranslationDictionary = {
   footerAdmin: 'Admin Management',
   footerDisclaimer:
     '© 2026 {brand}. Always verify opening hours and ticket rates on official tourism boards.',
-  footerStorage: 'Storage: Firebase Auth & Cloud Firestore (guest browsing stored locally)',
+  footerStorage: 'Storage: Firebase Auth & Supabase Postgres (guest browsing stored locally)',
 
   explorePageTitle: 'Explore destinations',
   suggestPlace: 'Suggest a place',
