@@ -176,7 +176,7 @@ export function Navbar() {
   return (
     <>
       {/* Mobile compact header strip — opens left slide-over sidebar drawer */}
-      <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-line bg-surface/95 px-4 backdrop-blur-sm md:hidden">
+      <header className="sticky top-0 z-40 flex h-16 items-center justify-between border-b border-line bg-surface/95 px-4 backdrop-blur-sm md:hidden">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -190,12 +190,12 @@ export function Navbar() {
           <Link
             to="/"
             onClick={() => setMobileOpen(false)}
-            className="inline-flex items-center gap-2 font-display text-base font-bold tracking-tight text-ink whitespace-nowrap"
+            className="inline-flex items-center gap-2.5 font-display text-base font-bold tracking-tight text-ink whitespace-nowrap"
           >
             <img
               src="/logo.png"
               alt="TravelMate AI logo"
-              className="h-7 w-7 shrink-0 rounded-lg bg-[#071018] object-cover ring-1 ring-line"
+              className="h-10 w-10 shrink-0 rounded-xl bg-[#071018] object-cover shadow-sm ring-1 ring-line"
             />
             <span>{APP_CONFIG.brandName}</span>
           </Link>
@@ -216,16 +216,16 @@ export function Navbar() {
             className="fixed inset-0 bg-[#0e1512]/55 transition-opacity"
           />
           <aside className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-line bg-surface shadow-xl">
-            <div className="flex h-14 items-center justify-between border-b border-line px-4">
+            <div className="flex h-16 items-center justify-between border-b border-line px-4">
               <Link
                 to="/"
                 onClick={() => setMobileOpen(false)}
-                className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-ink"
+                className="inline-flex items-center gap-3 font-display text-lg font-bold tracking-tight text-ink"
               >
                 <img
                   src="/logo.png"
                   alt="TravelMate AI logo"
-                  className="h-8 w-8 shrink-0 rounded-lg bg-[#071018] object-cover ring-1 ring-line"
+                  className="h-12 w-12 shrink-0 rounded-xl bg-[#071018] object-cover shadow-sm ring-1 ring-line"
                 />
                 <span>{APP_CONFIG.brandName}</span>
               </Link>
@@ -341,8 +341,8 @@ export function Navbar() {
       >
         {/* Top brand + collapse toggle */}
         <div
-          className={`flex h-12 shrink-0 items-center border-b border-line ${
-            collapsed ? 'justify-center px-2' : 'justify-between px-4'
+          className={`flex shrink-0 items-center border-b border-line ${
+            collapsed ? 'flex-col justify-center gap-1.5 px-2 py-2.5' : 'h-16 justify-between px-3.5'
           }`}
         >
           {!collapsed ? (
@@ -353,7 +353,7 @@ export function Navbar() {
               <img
                 src="/logo.png"
                 alt="TravelMate AI logo"
-                className="h-7 w-7 shrink-0 rounded-lg bg-[#071018] object-cover ring-1 ring-line"
+                className="h-12 w-12 shrink-0 rounded-xl bg-[#071018] object-cover shadow-sm ring-1 ring-line"
               />
               <span className="truncate">{APP_CONFIG.brandName}</span>
             </Link>
@@ -362,7 +362,7 @@ export function Navbar() {
               <img
                 src="/logo.png"
                 alt="TravelMate AI logo"
-                className="h-7 w-7 rounded-lg bg-[#071018] object-cover ring-1 ring-line"
+                className="h-11 w-11 rounded-xl bg-[#071018] object-cover shadow-sm ring-1 ring-line"
               />
             </Link>
           )}

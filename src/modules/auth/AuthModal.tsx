@@ -158,13 +158,13 @@ export function AuthModal() {
           >
             <X className="h-4 w-4" />
           </button>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3.5">
             <img
               src="/logo.png"
               alt="TravelMate AI logo"
-              className="h-8 w-8 shrink-0 rounded-lg bg-[#071018] object-cover ring-1 ring-line"
+              className="h-16 w-16 shrink-0 rounded-2xl bg-[#071018] object-cover shadow-md ring-1 ring-line"
             />
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent-text">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent-text">
               TravelMate AI
             </p>
           </div>

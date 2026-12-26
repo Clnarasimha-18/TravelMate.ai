@@ -15,11 +15,11 @@ export function Footer() {
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-10 md:grid-cols-4">
           <div className="md:col-span-2">
-            <Link to="/" className="inline-flex items-center gap-3 font-display text-lg font-bold tracking-tight text-ink">
+            <Link to="/" className="inline-flex items-center gap-4 font-display text-xl font-bold tracking-tight text-ink">
               <img
                 src="/logo.png"
                 alt="TravelMate AI logo"
-                className="h-10 w-10 shrink-0 rounded-xl bg-[#071018] object-cover ring-1 ring-line"
+                className="h-24 w-24 shrink-0 rounded-2xl bg-[#071018] object-cover shadow-md ring-1 ring-line"
               />
               <span>{APP_CONFIG.brandName}</span>
             </Link>

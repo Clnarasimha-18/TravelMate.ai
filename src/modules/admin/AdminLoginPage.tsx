@@ -104,7 +104,7 @@ export function AdminLoginPage() {
           <img
             src="/logo.png"
             alt="TravelMate AI logo"
-            className="h-11 w-11 shrink-0 rounded-xl bg-[#071018] object-cover ring-1 ring-line"
+            className="h-16 w-16 shrink-0 rounded-2xl bg-[#071018] object-cover shadow-md ring-1 ring-line"
           />
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-gold">
