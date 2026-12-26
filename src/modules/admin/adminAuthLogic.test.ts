@@ -8,7 +8,7 @@ import {
   resolveSafeProfileRole,
 } from './adminAuthLogic.ts';
 
-const PROJECT_ID = 'spiritual-haiku-xtpdm';
+const PROJECT_ID = 'travelmate-ai-c1063';
 const NOW = 1_800_000_000;
 const BASE_ALLOWLIST = buildAdminAllowlist({});
 

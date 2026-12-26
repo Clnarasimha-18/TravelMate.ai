@@ -4,7 +4,7 @@
 -- Designed for Firebase Auth + Supabase Postgres using Supabase Third-Party Auth.
 -- Enable in Supabase Dashboard BEFORE testing authenticated writes:
 --   Authentication -> Sign In / Providers -> Third-Party Auth -> Add Firebase
---   Firebase Project ID: spiritual-haiku-xtpdm
+--   Firebase Project ID: travelmate-ai-c1063
 --
 -- All user ID columns use TEXT (Firebase UIDs are alphanumeric strings, not UUIDs).
 -- All 19 tables are created BEFORE any table-referencing helper functions.
