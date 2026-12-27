@@ -16,6 +16,7 @@ import {
   FolderTree,
   Globe2,
   HardDrive,
+  History,
   Image as ImageIcon,
   LayoutDashboard,
   Loader2,
@@ -311,6 +312,51 @@ export function AdminPage() {
   const [backupSaveStates, setBackupSaveStates] = useState<Record<string, 'saving' | 'saved' | 'error'>>({});
   const [bulkSavingBackups, setBulkSavingBackups] = useState(false);
   const backupAutoSaveTimersRef = useRef<Record<string, number>>({});
+
+  // Persistent Admin Dashboard History of Changes log
+  interface AdminHistoryEntry {
+    id: string;
+    action: 'Added' | 'Updated' | 'Deleted' | 'Image' | 'Backup' | 'Attraction' | 'Publish';
+    target: string;
+    detail: string;
+    actor: string;
+    at: string;
+  }
+  const HISTORY_KEY = 'tm_admin_change_history_v1';
+  const [changeHistory, setChangeHistory] = useState<AdminHistoryEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem('tm_admin_change_history_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as AdminHistoryEntry[]).slice(0, 80) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const recordAdminHistory = (
+    action: AdminHistoryEntry['action'],
+    target: string,
+    detail: string,
+  ) => {
+    const entry: AdminHistoryEntry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      action,
+      target,
+      detail,
+      actor: user?.email || 'Admin',
+      at: new Date().toISOString(),
+    };
+    setChangeHistory((prev) => {
+      const next = [entry, ...prev].slice(0, 80);
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     return () => {
@@ -649,10 +695,12 @@ export function AdminPage() {
 
     if (isEditing) {
       updateDestination(dest);
+      recordAdminHistory('Updated', dest.name, `Saved destination (${status}) in ${dest.city}, ${dest.state}`);
       setBanner({ type: 'ok', text: `${td('Updated')} "${dest.name}" (${status}).` });
     } else {
       addDestination(dest);
       setSelectedAttrDestId(dest.id);
+      recordAdminHistory('Added', dest.name, `Created destination (${status}) in ${dest.city}, ${dest.state}`);
       setBanner({
         type: 'ok',
         text: `${td('Created')} "${dest.name}" (${status}). ${td('You can now add key attractions with their own locations.')}`,
@@ -683,6 +731,11 @@ export function AdminPage() {
       );
     }
     deleteDestination(deleteTarget.id);
+    recordAdminHistory(
+      'Deleted',
+      deleteTarget.name,
+      mode === 'cascade' ? 'Deleted with linked attractions' : 'Deleted (linked attractions detached to draft)',
+    );
     setBanner({
       type: 'ok',
       text: `${td('Deleted')} "${deleteTarget.name}" (${mode === 'cascade' ? td('linked attractions deleted') : td('linked attractions detached to draft')}).`,
@@ -703,6 +756,7 @@ export function AdminPage() {
       updatedAt: new Date().toISOString(),
     });
     setBanner({ type: 'ok', text: `${td('Updated image for')} "${dest.name}".` });
+    recordAdminHistory('Image', dest.name, 'Updated main photograph URL');
   };
 
   const handleSaveBackupRecord = async (
@@ -746,6 +800,7 @@ export function AdminPage() {
       });
       setBackupSaveStates((prev) => ({ ...prev, [key]: 'saved' }));
       if (!silent) {
+        recordAdminHistory('Backup', entityName, `Saved backup status: ${backupStatus}`);
         setBanner({ type: 'ok', text: `${td('Backup record saved for')} "${entityName}".` });
       }
     } else {
@@ -1211,6 +1266,79 @@ export function AdminPage() {
                     </ul>
                   )}
                 </div>
+              </div>
+
+              {/* History of Changes (Audit Log) */}
+              <div className="rounded-xl border border-line bg-surface p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <History className="h-4 w-4 text-gold" aria-hidden="true" />
+                    <h2 className="font-display text-base font-semibold text-ink">
+                      {td('History of changes')} ({changeHistory.length})
+                    </h2>
+                  </div>
+                  {changeHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChangeHistory([]);
+                        try {
+                          localStorage.removeItem('tm_admin_change_history_v1');
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="text-xs text-ink-muted hover:text-rose-600"
+                    >
+                      {td('Clear history')}
+                    </button>
+                  )}
+                </div>
+                {changeHistory.length === 0 ? (
+                  <p className="mt-3 text-xs text-ink-subtle">
+                    {td('Every destination, attraction, image, or backup change you make will be logged here with exact date & time.')}
+                  </p>
+                ) : (
+                  <ul className="mt-3 max-h-72 divide-y divide-line overflow-y-auto">
+                    {changeHistory.map((item) => {
+                      const dt = new Date(item.at);
+                      const dtLabel = !Number.isNaN(dt.getTime())
+                        ? new Intl.DateTimeFormat('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          }).format(dt)
+                        : '';
+                      return (
+                        <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                                  item.action === 'Deleted'
+                                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                    : item.action === 'Added' || item.action === 'Publish'
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                }`}
+                              >
+                                {item.action}
+                              </span>
+                              <span className="font-semibold text-ink">{item.target}</span>
+                              <span className="text-[11px] text-ink-muted">{item.detail}</span>
+                            </div>
+                            <div className="mt-0.5 text-[10px] text-ink-subtle">{item.actor}</div>
+                          </div>
+                          <span className="shrink-0 font-mono text-[10px] text-ink-subtle tabular-nums">
+                            {dtLabel}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
 
               {pendingSuggestions.length > 0 && (

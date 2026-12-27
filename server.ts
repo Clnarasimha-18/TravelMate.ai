@@ -604,31 +604,51 @@ export function createApiApp() {
     }
 
     const strippedName = name.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+    // Handle combined names like "EsselWorld Bird Park / Marine Drive"
+    const splitParts = strippedName
+      .split(/\s*[\/|&]\s*/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 3);
+    const orderedParts = [...splitParts].reverse(); // Prefer the more specific landmark after "/"
     const directCandidates = Array.from(
-      new Set([name, strippedName, `${strippedName}, ${city}`, `${strippedName}, ${state}`].filter(Boolean)),
+      new Set(
+        [
+          name,
+          strippedName,
+          ...orderedParts.flatMap((p) => (city ? [`${p}, ${city}`, p] : [p])),
+          city ? `${strippedName}, ${city}` : '',
+          state ? `${strippedName}, ${state}` : '',
+        ].filter(Boolean),
+      ),
     );
 
     let hit: { imageUrl: string; attribution: string } | null = null;
-    for (const candidate of directCandidates.slice(0, 3)) {
+    for (const candidate of directCandidates.slice(0, 5)) {
       hit = await fetchWikipediaSummaryPhoto(candidate);
       if (hit) break;
     }
 
     if (!hit) {
-      const searchTitle = await searchWikipediaBestTitle(
-        [strippedName, city || state].filter(Boolean).join(' '),
-      );
-      if (searchTitle) {
-        hit = await fetchWikipediaSummaryPhoto(searchTitle);
+      for (const part of [strippedName, ...orderedParts].slice(0, 3)) {
+        const searchTitle = await searchWikipediaBestTitle(
+          [part, city || state].filter(Boolean).join(' '),
+        );
+        if (searchTitle) {
+          hit = await fetchWikipediaSummaryPhoto(searchTitle);
+          if (hit) break;
+        }
       }
     }
 
     // Fallback to Wikimedia Commons direct JPEG search (great for key attractions & smaller landmarks)
     if (!hit) {
-      hit = await fetchWikimediaCommonsPhoto(strippedName);
-    }
-    if (!hit && city) {
-      hit = await fetchWikimediaCommonsPhoto(`${strippedName} ${city}`);
+      for (const part of [strippedName, ...orderedParts].slice(0, 3)) {
+        hit = await fetchWikimediaCommonsPhoto(part);
+        if (!hit && city) {
+          hit = await fetchWikimediaCommonsPhoto(`${part} ${city}`);
+        }
+        if (hit) break;
+      }
     }
 
     photoCache.set(cacheKey, {
@@ -680,26 +700,42 @@ export function createApiApp() {
     }
 
     const stripped = name.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
-    let wiki = await fetchWikipediaSummaryFull(stripped);
-    if (!wiki && city) {
-      wiki = await fetchWikipediaSummaryFull(`${stripped}, ${city}`);
+    const splitParts = stripped
+      .split(/\s*[\/|&]\s*/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 3);
+    const orderedParts = Array.from(new Set([...[...splitParts].reverse(), stripped]));
+
+    let wiki: Awaited<ReturnType<typeof fetchWikipediaSummaryFull>> = null;
+    for (const part of orderedParts.slice(0, 3)) {
+      wiki = await fetchWikipediaSummaryFull(part);
+      if (!wiki && city) {
+        wiki = await fetchWikipediaSummaryFull(`${part}, ${city}`);
+      }
+      if (wiki) break;
     }
     if (!wiki) {
-      const bestTitle = await searchWikipediaBestTitle([stripped, city || state].filter(Boolean).join(' '));
-      if (bestTitle) {
-        wiki = await fetchWikipediaSummaryFull(bestTitle);
+      for (const part of orderedParts.slice(0, 2)) {
+        const bestTitle = await searchWikipediaBestTitle([part, city || state].filter(Boolean).join(' '));
+        if (bestTitle) {
+          wiki = await fetchWikipediaSummaryFull(bestTitle);
+          if (wiki) break;
+        }
       }
     }
 
     let imageUrl = wiki?.imageUrl ?? null;
     let attribution = wiki?.attribution ?? null;
     if (!imageUrl) {
-      const commons =
-        (await fetchWikimediaCommonsPhoto(stripped)) ??
-        (city ? await fetchWikimediaCommonsPhoto(`${stripped} ${city}`) : null);
-      if (commons) {
-        imageUrl = commons.imageUrl;
-        attribution = commons.attribution;
+      for (const part of orderedParts.slice(0, 3)) {
+        const commons =
+          (await fetchWikimediaCommonsPhoto(part)) ??
+          (city ? await fetchWikimediaCommonsPhoto(`${part} ${city}`) : null);
+        if (commons) {
+          imageUrl = commons.imageUrl;
+          attribution = commons.attribution;
+          break;
+        }
       }
     }
 
