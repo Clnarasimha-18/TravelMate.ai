@@ -44,6 +44,14 @@ export class ErrorBoundary extends Component<Props, State> {
               Unable to display this view
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-ink-muted">{friendly}</p>
+            {this.state.message && (
+              <details className="mt-3 rounded-lg border border-line bg-canvas px-3 py-2 text-left text-[11px] text-ink-subtle">
+                <summary className="cursor-pointer font-medium text-ink-muted">Technical details</summary>
+                <pre className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] text-rose-600 dark:text-rose-300">
+                  {this.state.message.slice(0, 400)}
+                </pre>
+              </details>
+            )}
             <button
               type="button"
               onClick={() => this.setState({ hasError: false, message: '' })}

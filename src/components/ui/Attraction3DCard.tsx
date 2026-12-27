@@ -58,12 +58,14 @@ export function Attraction3DCard({
   // Mount free Esri World Imagery 3D-tilted satellite preview when in aerial mode
   useEffect(() => {
     if (mode !== 'aerial' || !mapDivRef.current) return;
+    const safeLat = Number.isFinite(latitude) ? latitude : 17.385;
+    const safeLng = Number.isFinite(longitude) ? longitude : 78.4867;
     if (mapRef.current) {
-      mapRef.current.setView([latitude, longitude], 16);
+      mapRef.current.setView([safeLat, safeLng], 16);
       return;
     }
     const map = L.map(mapDivRef.current, {
-      center: [latitude, longitude],
+      center: [safeLat, safeLng],
       zoom: 16,
       zoomControl: false,
       attributionControl: false,
@@ -75,7 +77,7 @@ export function Attraction3DCard({
       { maxZoom: 18 },
     ).addTo(map);
 
-    L.circleMarker([latitude, longitude], {
+    L.circleMarker([safeLat, safeLng], {
       radius: 9,
       color: '#ffffff',
       weight: 3,

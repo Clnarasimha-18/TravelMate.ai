@@ -1638,7 +1638,12 @@ export function AdminPage() {
                   {filteredDestinations.slice(0, 80).map((dest) => {
                     const st = dest.status ?? 'published';
                     const savedCount = attractionCountsByDest[dest.id] ?? 0;
-                    const builtInNames = new Set((dest.attractions ?? []).map((n) => n.toLowerCase().trim()).filter(Boolean));
+                    const builtInNames = new Set(
+                      (Array.isArray(dest.attractions) ? dest.attractions : [])
+                        .filter((n): n is string => typeof n === 'string')
+                        .map((n) => n.toLowerCase().trim())
+                        .filter(Boolean),
+                    );
                     const attrCount = Math.max(savedCount, builtInNames.size);
                     return (
                       <li key={dest.id} className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">

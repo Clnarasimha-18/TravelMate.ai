@@ -263,8 +263,8 @@ export function AttractionManager({
     let active = true;
     setGeocodedCoords({});
     const savedNames = new Set(linkedAttractions.map((a) => a.name.toLowerCase().trim()));
-    const toGeocode = (selectedDestination.attractions ?? []).filter(
-      (n) => n.trim() && !savedNames.has(n.toLowerCase().trim()),
+    const toGeocode = (Array.isArray(selectedDestination.attractions) ? selectedDestination.attractions : []).filter(
+      (n): n is string => typeof n === 'string' && n.trim().length > 0 && !savedNames.has(n.toLowerCase().trim()),
     );
     if (toGeocode.length > 0) {
       void fetchGeocodedAttractionCoords(selectedDestination, toGeocode).then((resolved) => {
@@ -1022,7 +1022,7 @@ export function AttractionManager({
                       {getCategoryLabel(attr.category)} · {attr.locationName || attr.city}
                     </p>
                     <p className="mt-0.5 font-mono text-[11px] text-ink-subtle tabular-nums">
-                      {attr.latitude.toFixed(5)}°, {attr.longitude.toFixed(5)}°
+                      {Number(attr.latitude || 0).toFixed(5)}°, {Number(attr.longitude || 0).toFixed(5)}°
                     </p>
                   </div>
                 </div>

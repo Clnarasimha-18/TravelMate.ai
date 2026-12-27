@@ -642,7 +642,8 @@ export function buildCombinedDestinationAttractions(
   const result: Attraction[] = [...sortAttractionsByOrder(publishedAttractions)];
   const existingKeys = new Set(result.map((a) => normalizeAttractionKey(a.name)));
 
-  const extraNames = (destination.attractions ?? [])
+  const extraNames = (Array.isArray(destination.attractions) ? destination.attractions : [])
+    .filter((n): n is string => typeof n === 'string')
     .map((n) => n.trim())
     .filter((n) => n.length > 0 && !existingKeys.has(normalizeAttractionKey(n)));
 
