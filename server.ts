@@ -1497,6 +1497,59 @@ export function createApiApp() {
     });
   });
 
+  // Server-side passkey gate for the hidden triple-click logo shortcut.
+  // Only unlocks navigation to /admin/login — real Firebase owner auth is still strictly required.
+  const passkeyRateMap = new Map<string, number[]>();
+  const PASSKEY_WINDOW_MS = 10 * 60 * 1000;
+  const PASSKEY_MAX_ATTEMPTS = 5;
+  const passkeyBodySchema = z.object({
+    passkey: z.string().trim().min(1).max(64),
+  });
+
+  app.post('/api/admin/passkey', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const configured = (process.env.ADMIN_PORTAL_PASSKEY ?? '').trim();
+    if (!configured) {
+      return res.status(503).json({
+        ok: false,
+        error: 'Admin portal passkey is not configured yet on the server (set ADMIN_PORTAL_PASSKEY in Vercel Environment Variables).',
+      });
+    }
+
+    const ip =
+      (typeof req.headers['x-forwarded-for'] === 'string'
+        ? req.headers['x-forwarded-for'].split(',')[0]
+        : req.ip) || 'unknown';
+    const now = Date.now();
+    const recent = (passkeyRateMap.get(ip) ?? []).filter((ts) => now - ts < PASSKEY_WINDOW_MS);
+    if (recent.length >= PASSKEY_MAX_ATTEMPTS) {
+      return res.status(429).json({
+        ok: false,
+        error: 'Too many attempts. Please wait a few minutes and try again.',
+      });
+    }
+    recent.push(now);
+    passkeyRateMap.set(ip, recent);
+
+    const parsed = passkeyBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ ok: false, error: 'Please enter the passkey.' });
+    }
+
+    const submittedBuf = Buffer.from(parsed.data.passkey, 'utf8');
+    const expectedBuf = Buffer.from(configured, 'utf8');
+    const matched =
+      submittedBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(submittedBuf, expectedBuf);
+
+    if (!matched) {
+      return res.status(403).json({ ok: false, error: 'Incorrect passkey.' });
+    }
+
+    passkeyRateMap.delete(ip);
+    return res.status(200).json({ ok: true, redirectTo: '/admin/login' });
+  });
+
   // Simple in-memory per-IP rate limiter for WhatsApp submission alerts
   const notifyRateMap = new Map<string, number[]>();
   const NOTIFY_WINDOW_MS = 10 * 60 * 1000;

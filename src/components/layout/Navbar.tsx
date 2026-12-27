@@ -25,6 +25,7 @@ import { useAppState } from '../../modules/auth/AuthContext';
 import { useSuggestPlace } from '../../modules/suggestions/SuggestPlaceContext';
 import { subscribePlaceSuggestionsAdmin } from '../../modules/suggestions/placeSuggestionsService';
 import { ThemeMenuButton, ThemeSegmentedControl } from '../../modules/theme/ThemeSwitcher';
+import { BrandLogoTrigger } from '../ui/BrandLogoTrigger';
 import { LanguageSwitcher } from '../../modules/i18n/LanguageSwitcher';
 import { useLanguage } from '../../modules/i18n/LanguageContext';
 import type { TranslationKey } from '../../modules/i18n/en';
@@ -204,9 +205,8 @@ export function Navbar() {
           >
             <Menu className="h-5 w-5" />
           </button>
-          <Link
-            to="/"
-            onClick={() => setMobileOpen(false)}
+          <BrandLogoTrigger
+            onSingleClick={() => setMobileOpen(false)}
             className="inline-flex items-center gap-2.5 font-display text-base font-bold tracking-tight text-ink whitespace-nowrap"
           >
             <img
@@ -215,7 +215,7 @@ export function Navbar() {
               className="h-10 w-10 shrink-0 rounded-xl bg-[#071018] object-cover shadow-sm ring-1 ring-line"
             />
             <span>{APP_CONFIG.brandName}</span>
-          </Link>
+          </BrandLogoTrigger>
         </div>
         <div className="flex items-center gap-2">
           <LanguageSwitcher variant="icon" placement="down-end" />
@@ -234,9 +234,8 @@ export function Navbar() {
           />
           <aside className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-line bg-surface shadow-xl">
             <div className="flex h-16 items-center justify-between border-b border-line px-4">
-              <Link
-                to="/"
-                onClick={() => setMobileOpen(false)}
+              <BrandLogoTrigger
+                onSingleClick={() => setMobileOpen(false)}
                 className="inline-flex items-center gap-3 font-display text-lg font-bold tracking-tight text-ink"
               >
                 <img
@@ -245,7 +244,7 @@ export function Navbar() {
                   className="h-12 w-12 shrink-0 rounded-xl bg-[#071018] object-cover shadow-sm ring-1 ring-line"
                 />
                 <span>{APP_CONFIG.brandName}</span>
-              </Link>
+              </BrandLogoTrigger>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
@@ -382,8 +381,7 @@ export function Navbar() {
           }`}
         >
           {!collapsed ? (
-            <Link
-              to="/"
+            <BrandLogoTrigger
               className="inline-flex min-w-0 items-center gap-2.5 font-display text-lg font-bold tracking-tight text-ink whitespace-nowrap truncate"
             >
               <img
@@ -392,15 +390,15 @@ export function Navbar() {
                 className="h-12 w-12 shrink-0 rounded-xl bg-[#071018] object-cover shadow-sm ring-1 ring-line"
               />
               <span className="truncate">{APP_CONFIG.brandName}</span>
-            </Link>
+            </BrandLogoTrigger>
           ) : (
-            <Link to="/" title={APP_CONFIG.brandName} className="shrink-0">
+            <BrandLogoTrigger title={APP_CONFIG.brandName} className="shrink-0">
               <img
                 src="/logo.png"
                 alt="TravelMate AI logo"
                 className="h-11 w-11 rounded-xl bg-[#071018] object-cover shadow-sm ring-1 ring-line"
               />
-            </Link>
+            </BrandLogoTrigger>
           )}
           <button
             type="button"

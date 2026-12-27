@@ -4,6 +4,7 @@ import { APP_CONFIG } from '../../config/appConfig';
 import { useLanguage } from '../../modules/i18n/LanguageContext';
 import { useSuggestPlace } from '../../modules/suggestions/SuggestPlaceContext';
 import { useAppState } from '../../modules/auth/AuthContext';
+import { BrandLogoTrigger } from '../ui/BrandLogoTrigger';
 
 export function Footer() {
   const { t, td } = useLanguage();
@@ -15,14 +16,14 @@ export function Footer() {
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-10 md:grid-cols-4">
           <div className="md:col-span-2">
-            <Link to="/" className="inline-flex items-center gap-4 font-display text-xl font-bold tracking-tight text-ink">
+            <BrandLogoTrigger className="inline-flex items-center gap-4 font-display text-xl font-bold tracking-tight text-ink">
               <img
                 src="/logo.png"
                 alt="TravelMate AI logo"
                 className="h-24 w-24 shrink-0 rounded-2xl bg-[#071018] object-cover shadow-md ring-1 ring-line"
               />
               <span>{APP_CONFIG.brandName}</span>
-            </Link>
+            </BrandLogoTrigger>
             <p className="mt-3 max-w-md text-sm leading-relaxed text-ink-muted">
               {t('footerTagline')}
             </p>
