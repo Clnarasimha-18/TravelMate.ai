@@ -6,12 +6,13 @@ import {
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
-import { AlertCircle, CheckCircle2, Globe, MapPin, Search } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Globe, Link2, Loader2, LocateFixed, MapPin, Search } from 'lucide-react';
 import { FreeInteractiveMap } from '../../components/ui/FreeInteractiveMap';
 import type { Destination } from '../../types/domain';
 import { useTheme } from '../theme/ThemeContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { extractAddressPartsFromComponents, validateGlobalCoordinates } from '../attractions/attractionsLogic';
+import { parseCoordsFromGoogleMapsUrl } from '../suggestions/placeSuggestionsLogic';
 
 export interface PickedLocation {
   placeName: string;
@@ -261,9 +262,144 @@ export function LocationPickerMap({
   const [query, setQuery] = useState(value.placeName ?? '');
   const [indiaOnly, setIndiaOnly] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [osmResults, setOsmResults] = useState<PickedLocation[]>([]);
+  const [searchingOsm, setSearchingOsm] = useState(false);
+  const [mapsPaste, setMapsPaste] = useState('');
+  const [lookingUp, setLookingUp] = useState(false);
+  const [pickerNotice, setPickerNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const searchWrapRef = useRef<HTMLDivElement>(null);
 
   const safeLat = validateGlobalCoordinates(value.latitude, value.longitude) ? value.latitude : 17.385;
   const safeLng = validateGlobalCoordinates(value.latitude, value.longitude) ? value.longitude : 78.4867;
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setCatalogOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
+
+  // Free live OpenStreetMap place search when no Google Maps key is configured
+  useEffect(() => {
+    if (apiKey) return;
+    const trimmed = query.trim();
+    if (!catalogOpen || trimmed.length < 2) {
+      setOsmResults([]);
+      setSearchingOsm(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setSearchingOsm(true);
+      fetch(`/api/place-search?q=${encodeURIComponent(trimmed)}&indiaOnly=${indiaOnly ? '1' : '0'}`)
+        .then(async (r) => {
+          if (!r.ok) return [];
+          const data = (await r.json()) as { results?: PickedLocation[] };
+          return Array.isArray(data.results) ? data.results : [];
+        })
+        .then((list) => {
+          if (cancelled) return;
+          setOsmResults(list);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setOsmResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingOsm(false);
+        });
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [apiKey, query, indiaOnly, catalogOpen]);
+
+  const reverseFillAddress = async (lat: number, lng: number, keepName = false) => {
+    setLookingUp(true);
+    setPickerNotice(null);
+    const roundedLat = Number(lat.toFixed(6));
+    const roundedLng = Number(lng.toFixed(6));
+    try {
+      const r = await fetch(`/api/reverse-geocode?lat=${roundedLat}&lng=${roundedLng}`);
+      if (r.ok) {
+        const d = (await r.json()) as {
+          city?: string;
+          district?: string;
+          state?: string;
+          country?: string;
+          locationName?: string;
+        };
+        const resolvedName = (keepName && value.placeName) || d.city || value.placeName || `${roundedLat.toFixed(4)}, ${roundedLng.toFixed(4)}`;
+        onChange({
+          placeName: resolvedName,
+          formattedAddress: d.locationName || [d.city, d.state, d.country].filter(Boolean).join(', '),
+          city: d.city || value.city || '',
+          district: d.district || d.city || value.district || '',
+          state: d.state || value.state || '',
+          country: d.country || value.country || 'India',
+          latitude: roundedLat,
+          longitude: roundedLng,
+          placeId: value.placeId || '',
+        });
+        setPickerNotice({
+          type: 'ok',
+          text: td(`Auto-filled: ${[d.city, d.state, d.country].filter(Boolean).join(', ') || `${roundedLat.toFixed(4)}, ${roundedLng.toFixed(4)}`}`),
+        });
+        return;
+      }
+    } catch {
+      // Fallback to raw coords below
+    } finally {
+      setLookingUp(false);
+    }
+    emitCoordsUpdate(roundedLat, roundedLng);
+  };
+
+  const handlePasteFill = async () => {
+    const raw = mapsPaste.trim();
+    if (!raw) {
+      setPickerNotice({ type: 'err', text: td('Paste a Google Maps link or coordinates like 17.3616, 78.4747.') });
+      return;
+    }
+    // Support plain "lat, lng" input as well as full Google Maps URLs
+    const plainMatch = raw.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    const parsed = plainMatch
+      ? { latitude: Number(plainMatch[1]), longitude: Number(plainMatch[2]) }
+      : parseCoordsFromGoogleMapsUrl(raw);
+    if (!parsed || !validateGlobalCoordinates(parsed.latitude, parsed.longitude)) {
+      setPickerNotice({
+        type: 'err',
+        text: td('Could not find coordinates in that link. Try a full Google Maps URL or "17.3616, 78.4747".'),
+      });
+      return;
+    }
+    setMapsPaste('');
+    await reverseFillAddress(parsed.latitude, parsed.longitude, true);
+  };
+
+  const handleUseMyLocation = () => {
+    if (!navigator.geolocation) {
+      setPickerNotice({ type: 'err', text: td('GPS location is not supported in this browser.') });
+      return;
+    }
+    setLookingUp(true);
+    setPickerNotice(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        void reverseFillAddress(pos.coords.latitude, pos.coords.longitude, false);
+      },
+      () => {
+        setLookingUp(false);
+        setPickerNotice({ type: 'err', text: td('Location permission was denied. Search or click the map instead.') });
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  };
 
   const catalogMatches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -299,7 +435,7 @@ export function LocationPickerMap({
         <label className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
           {td(label)}
         </label>
-        {apiKey && allowIndiaOnlyToggle && (
+        {allowIndiaOnlyToggle && (
           <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-ink-muted">
             <input
               type="checkbox"
@@ -362,7 +498,8 @@ export function LocationPickerMap({
         </APIProvider>
       ) : (
         <div className="space-y-3">
-          <div className="relative">
+          {/* 1. Free global place search (OpenStreetMap Photon + Catalog) */}
+          <div ref={searchWrapRef} className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
             <input
               type="text"
@@ -372,41 +509,144 @@ export function LocationPickerMap({
                 setQuery(e.target.value);
                 setCatalogOpen(true);
               }}
-              placeholder={td('Pick from verified catalog cities (or add Maps API key for global search)...')}
-              className="w-full rounded-lg border border-line bg-canvas py-2.5 pr-3 pl-9 text-sm text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
+              placeholder={td('Search ANY place (e.g., Lepakshi, Mehtab Bagh, Ooty Lake)...')}
+              className="w-full rounded-lg border border-line bg-canvas py-2.5 pr-9 pl-9 text-sm text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
             />
-            {catalogOpen && catalogMatches.length > 0 && (
-              <div className="absolute inset-x-0 z-20 mt-1 max-h-56 overflow-y-auto rounded-xl border border-line bg-surface shadow-lg">
-                {catalogMatches.map((d) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => {
-                      onChange({
-                        placeName: d.name,
-                        formattedAddress: `${d.city}, ${d.state}, ${d.country}`,
-                        city: d.city,
-                        district: d.district ?? '',
-                        state: d.state,
-                        country: d.country,
-                        latitude: d.latitude,
-                        longitude: d.longitude,
-                        placeId: d.placeId ?? '',
-                      });
-                      setQuery(d.name);
-                      setCatalogOpen(false);
-                    }}
-                    className="flex w-full items-center justify-between gap-2 border-b border-line/60 px-3 py-2 text-left text-xs last:border-b-0 hover:bg-surface-muted"
-                  >
-                    <span className="truncate font-medium text-ink">{d.name}</span>
-                    <span className="shrink-0 text-[11px] text-ink-subtle">
-                      {d.city}, {d.state}
-                    </span>
-                  </button>
-                ))}
+            {searchingOsm && (
+              <Loader2 className="absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 animate-spin text-accent" />
+            )}
+            {catalogOpen && (osmResults.length > 0 || catalogMatches.length > 0 || searchingOsm) && (
+              <div className="absolute inset-x-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-xl border border-line bg-surface shadow-lg">
+                {osmResults.length > 0 && (
+                  <>
+                    <div className="border-b border-line/60 bg-surface-muted/60 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-ink-subtle">
+                      {td('OpenStreetMap live results (auto-fills address)')}
+                    </div>
+                    {osmResults.map((item, idx) => (
+                      <button
+                        key={`osm-${item.placeId || idx}-${item.latitude}`}
+                        type="button"
+                        onClick={() => {
+                          onChange(item);
+                          setQuery(item.placeName);
+                          setCatalogOpen(false);
+                          setPickerNotice({
+                            type: 'ok',
+                            text: td(`Selected ${item.placeName} (${item.city || item.state || item.country})`),
+                          });
+                        }}
+                        className="flex w-full items-center justify-between gap-2 border-b border-line/60 px-3 py-2 text-left text-xs last:border-b-0 hover:bg-surface-muted"
+                      >
+                        <span className="truncate font-medium text-ink">{item.placeName}</span>
+                        <span className="shrink-0 text-[11px] text-ink-subtle">
+                          {[item.city !== item.placeName ? item.city : '', item.state, item.country]
+                            .filter(Boolean)
+                            .join(', ')}
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
+                {catalogMatches.length > 0 && (
+                  <>
+                    <div className="border-b border-line/60 bg-surface-muted/60 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-ink-subtle">
+                      {td('Existing catalog places')}
+                    </div>
+                    {catalogMatches.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          onChange({
+                            placeName: d.name,
+                            formattedAddress: `${d.city}, ${d.state}, ${d.country}`,
+                            city: d.city,
+                            district: d.district ?? '',
+                            state: d.state,
+                            country: d.country,
+                            latitude: d.latitude,
+                            longitude: d.longitude,
+                            placeId: d.placeId ?? '',
+                          });
+                          setQuery(d.name);
+                          setCatalogOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 border-b border-line/60 px-3 py-2 text-left text-xs last:border-b-0 hover:bg-surface-muted"
+                      >
+                        <span className="truncate font-medium text-ink">{d.name}</span>
+                        <span className="shrink-0 text-[11px] text-ink-subtle">
+                          {d.city}, {d.state}
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
+                {searchingOsm && osmResults.length === 0 && (
+                  <p className="px-3 py-2 text-xs text-ink-subtle">{td('Searching OpenStreetMap…')}</p>
+                )}
               </div>
             )}
           </div>
+
+          {/* 2. Quick Paste (Google Maps link / lat, lng) + 1-tap GPS */}
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="relative flex-1">
+              <Link2 className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+              <input
+                type="text"
+                value={mapsPaste}
+                onChange={(e) => setMapsPaste(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handlePasteFill();
+                  }
+                }}
+                placeholder={td('Or paste a Google Maps link / "17.3616, 78.4747"')}
+                className="w-full rounded-lg border border-line bg-canvas py-2 pr-3 pl-8 text-xs text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
+              />
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <button
+                type="button"
+                disabled={lookingUp}
+                onClick={() => void handlePasteFill()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+              >
+                {lookingUp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
+                <span>{td('Fill')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={lookingUp}
+                onClick={handleUseMyLocation}
+                title={td('Use my current GPS location')}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-2 text-xs font-medium text-ink hover:border-accent hover:text-accent-text disabled:opacity-60"
+              >
+                <LocateFixed className="h-3.5 w-3.5" />
+                <span>{td('My GPS')}</span>
+              </button>
+            </div>
+          </div>
+
+          {pickerNotice && (
+            <p
+              className={`flex items-center gap-1.5 text-xs ${
+                pickerNotice.type === 'ok'
+                  ? 'text-emerald-700 dark:text-emerald-300'
+                  : 'text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {pickerNotice.type === 'ok' ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>{pickerNotice.text}</span>
+            </p>
+          )}
+
+          {/* 3. Interactive OpenStreetMap (click auto-fills city, district, state, country) */}
           <FreeInteractiveMap
             center={{ lat: safeLat, lng: safeLng }}
             zoom={12}
@@ -422,13 +662,13 @@ export function LocationPickerMap({
                 label: '★',
               },
             ]}
-            onMapClick={(lat, lng) => emitCoordsUpdate(lat, lng)}
+            onMapClick={(lat, lng) => void reverseFillAddress(lat, lng, true)}
             fitBoundsKey={`${safeLat},${safeLng}`}
             className="h-[260px] w-full"
             ariaLabel={td('Click map to pick coordinates')}
           />
           <p className="text-[11px] text-ink-subtle">
-            {td('Click anywhere on the OpenStreetMap above to set exact coordinates, or pick a catalog location.')}
+            {td('Search above, paste a Google Maps link, tap My GPS, or click the map — City, District, State & Country auto-fill for free.')}
           </p>
           <div className="grid grid-cols-2 gap-3">
             <div>

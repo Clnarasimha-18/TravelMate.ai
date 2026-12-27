@@ -248,6 +248,36 @@ export function AdminPage() {
   const notifWrapperRef = useRef<HTMLDivElement>(null);
   const [loadingCloud, setLoadingCloud] = useState(false);
   const [selectedAttrDestId, setSelectedAttrDestId] = useState<string>(destinations[0]?.id ?? '');
+  const [findingPhoto, setFindingPhoto] = useState(false);
+
+  const handleAutoFindPhoto = async () => {
+    const cleanName = form.name.trim();
+    if (!cleanName) {
+      setBanner({ type: 'err', text: td('Enter or pick a destination name first, then click Auto-find HD photo.') });
+      return;
+    }
+    setFindingPhoto(true);
+    setBanner(null);
+    try {
+      const url = `/api/destination-photo?name=${encodeURIComponent(cleanName)}&city=${encodeURIComponent(form.city.trim())}&state=${encodeURIComponent(form.state.trim())}`;
+      const r = await fetch(url);
+      const data = (await r.json()) as { imageUrl?: string; attribution?: string };
+      if (!r.ok || !data.imageUrl) {
+        setBanner({ type: 'err', text: td('No free HD photo found automatically for that place. Paste an image URL manually.') });
+        return;
+      }
+      setForm((prev) => ({
+        ...prev,
+        imageUrl: data.imageUrl!,
+        officialSourceLabel: prev.officialSourceLabel || data.attribution || 'Wikimedia Commons',
+      }));
+      setBanner({ type: 'ok', text: td(`Found HD photo for ${cleanName}!`) });
+    } catch {
+      setBanner({ type: 'err', text: td('Could not fetch an HD photo right now. Please try again.') });
+    } finally {
+      setFindingPhoto(false);
+    }
+  };
 
   // Delete destination modal
   const [deleteTarget, setDeleteTarget] = useState<Destination | null>(null);
@@ -1350,7 +1380,18 @@ export function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-ink-muted">{td('Main photograph URL (https:// or /...)')}</label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-ink-muted">{td('Main photograph URL (https:// or /...)')}</label>
+                    <button
+                      type="button"
+                      disabled={findingPhoto}
+                      onClick={() => void handleAutoFindPhoto()}
+                      className="inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-text hover:bg-accent/20 disabled:opacity-60"
+                    >
+                      {findingPhoto ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                      <span>{findingPhoto ? td('Finding…') : td('Auto-find HD photo')}</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={form.imageUrl}

@@ -1052,6 +1052,115 @@ export function createApiApp() {
     }
   });
 
+  // Free global place autocomplete powered by OpenStreetMap Photon (no API key required)
+  const placeSearchCache = new Map<
+    string,
+    { expiresAt: number; payload: { results: Array<Record<string, unknown>> } }
+  >();
+  const PLACE_SEARCH_TTL_MS = 10 * 60 * 1000;
+  const placeSearchSchema = z.object({
+    q: z.string().trim().min(2).max(120),
+    indiaOnly: z.enum(['0', '1']).optional().default('0'),
+  });
+
+  app.get('/api/place-search', async (req: Request, res: Response) => {
+    const parsed = placeSearchSchema.safeParse(req.query);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Enter at least 2 characters to search.' });
+    }
+    const { q, indiaOnly } = parsed.data;
+    const cacheKey = `${indiaOnly}:${q.toLowerCase()}`;
+    const hit = placeSearchCache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      return res.json(hit.payload);
+    }
+
+    const endpoint = new URL('https://photon.komoot.io/api/');
+    endpoint.searchParams.set('q', indiaOnly === '1' ? `${q}, India` : q);
+    endpoint.searchParams.set('limit', '8');
+    if (indiaOnly === '1') {
+      endpoint.searchParams.set('bbox', '68.1,6.5,97.4,37.1');
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    try {
+      const upstream = await fetch(endpoint.toString(), {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'TravelMateAI/1.0', Accept: 'application/json' },
+      });
+      if (!upstream.ok) {
+        return res.status(502).json({ error: 'Place search is temporarily unavailable.' });
+      }
+      const data = (await upstream.json()) as {
+        features?: Array<{
+          geometry?: { coordinates?: [number, number] };
+          properties?: {
+            osm_id?: number;
+            osm_type?: string;
+            name?: string;
+            city?: string;
+            town?: string;
+            village?: string;
+            county?: string;
+            district?: string;
+            state?: string;
+            country?: string;
+            countrycode?: string;
+          };
+        }>;
+      };
+
+      const seen = new Set<string>();
+      const results: Array<Record<string, unknown>> = [];
+      for (const f of data.features ?? []) {
+        const coords = f.geometry?.coordinates;
+        const p = f.properties ?? {};
+        if (!coords || coords.length < 2) continue;
+        const [lng, lat] = coords;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        if (indiaOnly === '1' && p.countrycode && p.countrycode.toUpperCase() !== 'IN') continue;
+
+        const placeName = (p.name || p.city || p.town || p.village || '').trim();
+        if (!placeName) continue;
+        const city = (p.city || p.town || p.village || p.county || placeName).trim();
+        const district = (p.county || p.district || city).trim();
+        const state = (p.state || '').trim();
+        const country = (p.country || 'India').trim();
+        const dedupKey = `${placeName.toLowerCase()}|${city.toLowerCase()}|${state.toLowerCase()}`;
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+
+        results.push({
+          placeName,
+          formattedAddress: [placeName, city !== placeName ? city : '', state, country]
+            .filter(Boolean)
+            .join(', '),
+          city,
+          district,
+          state,
+          country,
+          latitude: Number(lat.toFixed(6)),
+          longitude: Number(lng.toFixed(6)),
+          placeId: p.osm_id ? `osm-${p.osm_type ?? 'N'}-${p.osm_id}` : '',
+        });
+        if (results.length >= 6) break;
+      }
+
+      const payload = { results };
+      placeSearchCache.set(cacheKey, { expiresAt: Date.now() + PLACE_SEARCH_TTL_MS, payload });
+      if (placeSearchCache.size > 400) {
+        const oldest = placeSearchCache.keys().next().value;
+        if (oldest) placeSearchCache.delete(oldest);
+      }
+      return res.json(payload);
+    } catch {
+      return res.status(502).json({ error: 'Place search timed out.' });
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+
   // Free OpenStreetMap attraction geocoder (Photon) with proximity bias & 24h cache
   const geocodeAttrCache = new Map<
     string,
