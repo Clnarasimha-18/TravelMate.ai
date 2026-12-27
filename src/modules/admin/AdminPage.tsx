@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import {
   APIProvider,
   AdvancedMarker,
@@ -226,7 +226,20 @@ export function AdminPage() {
   const { resolvedTheme } = useTheme();
   const { td, languageCode } = useLanguage();
 
-  const [section, setSection] = useState<AdminSection>('overview');
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab');
+  const [section, setSection] = useState<AdminSection>(
+    initialTab === 'community-suggestions' || initialTab === 'add-destination' || initialTab === 'manage-attractions'
+      ? initialTab
+      : 'overview',
+  );
+
+  useEffect(() => {
+    const tab = searchParams.get('tab');
+    if (tab === 'community-suggestions' || tab === 'add-destination' || tab === 'manage-attractions') {
+      setSection(tab);
+    }
+  }, [searchParams]);
   const [form, setForm] = useState<DestinationFormState>(EMPTY_DEST_FORM);
   const [showPreview, setShowPreview] = useState(false);
   const [showTranslations, setShowTranslations] = useState(false);

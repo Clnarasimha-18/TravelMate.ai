@@ -11,6 +11,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  PlusCircle,
   Route,
   Settings,
   ShieldCheck,
@@ -70,9 +71,23 @@ function readInitialCollapsed(): boolean {
 
 export function Navbar() {
   const { user, profile, isAdmin, authLoading, signOutUser, syncStatus } = useAppState();
+  const { openSuggestPlace } = useSuggestPlace();
   const { t, tx, td } = useLanguage();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(readInitialCollapsed);
+  const [pendingSuggestionsCount, setPendingSuggestionsCount] = useState(0);
+
+  // Live Admin notification badge on sidebar from any page
+  useEffect(() => {
+    if (!user || !isAdmin || !user.emailVerified) {
+      setPendingSuggestionsCount(0);
+      return;
+    }
+    const unsub = subscribePlaceSuggestionsAdmin((items) => {
+      setPendingSuggestionsCount(items.filter((i) => i.status === 'pending').length);
+    });
+    return () => unsub();
+  }, [user, isAdmin]);
 
   useEffect(() => {
     try {
@@ -239,7 +254,7 @@ export function Navbar() {
               </button>
             </div>
 
-            <div className="px-3 py-2">
+            <div className="space-y-1.5 px-3 py-2">
               <Link
                 to="/journey"
                 onClick={() => setMobileOpen(false)}
@@ -248,6 +263,17 @@ export function Navbar() {
                 <Route className="h-4 w-4 shrink-0" />
                 <span>{t('planJourney')}</span>
               </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  openSuggestPlace();
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-gold/45 bg-surface-muted px-3 py-1.5 text-[12px] font-medium text-ink transition-colors hover:border-gold hover:text-accent-text"
+              >
+                <PlusCircle className="h-3.5 w-3.5 shrink-0 text-gold" />
+                <span>{td('Add / Suggest Place')}</span>
+              </button>
             </div>
 
             <nav className="flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-2" aria-label="Mobile side navigation">
@@ -310,12 +336,20 @@ export function Navbar() {
                   <div className="my-2 border-t border-line" />
 
                   <NavLink
-                    to="/admin"
+                    to={pendingSuggestionsCount > 0 ? '/admin?tab=community-suggestions' : '/admin'}
                     onClick={() => setMobileOpen(false)}
                     className={({ isActive }) => navLinkClass(isActive, false)}
                   >
                     <Settings className="h-4 w-4 shrink-0" />
                     <span className="flex-1">{t('admin')}</span>
+                    {pendingSuggestionsCount > 0 && (
+                      <span
+                        title={td('Pending user place suggestions to verify')}
+                        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white tabular-nums"
+                      >
+                        {pendingSuggestionsCount > 99 ? '99+' : pendingSuggestionsCount}
+                      </span>
+                    )}
                   </NavLink>
                 </>
               )}
@@ -383,7 +417,7 @@ export function Navbar() {
         </div>
 
         {/* Primary CTA */}
-        <div className={collapsed ? 'p-2' : 'px-3 py-2'}>
+        <div className={collapsed ? 'space-y-1.5 p-2' : 'space-y-1.5 px-3 py-2'}>
           <Link
             to="/journey"
             title={t('planJourney')}
@@ -395,6 +429,19 @@ export function Navbar() {
             <Route className="h-4 w-4 shrink-0" />
             {!collapsed && <span>{t('planJourney')}</span>}
           </Link>
+          <button
+            type="button"
+            onClick={() => openSuggestPlace()}
+            title={td('Add / Suggest Place')}
+            aria-label={td('Add / Suggest Place')}
+            data-testid="sidebar-suggest-place-btn"
+            className={`flex w-full items-center justify-center rounded-lg border border-gold/45 bg-surface-muted text-[12px] font-medium text-ink transition-colors hover:border-gold hover:text-accent-text whitespace-nowrap ${
+              collapsed ? 'h-9 px-0' : 'gap-1.5 px-3 py-1.5'
+            }`}
+          >
+            <PlusCircle className="h-3.5 w-3.5 shrink-0 text-gold" />
+            {!collapsed && <span>{td('Add / Suggest Place')}</span>}
+          </button>
         </div>
 
         {/* Main navigation items — Home 1st, Dashboard 2nd, grouped Discover / Plan / Collaborate */}
@@ -474,13 +521,35 @@ export function Navbar() {
               <div className="my-2 border-t border-line" />
 
               <NavLink
-                to="/admin"
-                title={collapsed ? t('admin') : undefined}
+                to={pendingSuggestionsCount > 0 ? '/admin?tab=community-suggestions' : '/admin'}
+                title={
+                  pendingSuggestionsCount > 0
+                    ? `${t('admin')} (${pendingSuggestionsCount} pending)`
+                    : collapsed
+                      ? t('admin')
+                      : undefined
+                }
                 aria-label={t('admin')}
-                className={({ isActive }) => navLinkClass(isActive, collapsed)}
+                className={({ isActive }) => `relative ${navLinkClass(isActive, collapsed)}`}
               >
                 <Settings className="h-4 w-4 shrink-0" />
-                {!collapsed && <span className="flex-1">{t('admin')}</span>}
+                {!collapsed && (
+                  <>
+                    <span className="flex-1">{t('admin')}</span>
+                    {pendingSuggestionsCount > 0 && (
+                      <span
+                        data-testid="sidebar-admin-pending-badge"
+                        title={td('Pending user place suggestions to verify')}
+                        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white tabular-nums"
+                      >
+                        {pendingSuggestionsCount > 99 ? '99+' : pendingSuggestionsCount}
+                      </span>
+                    )}
+                  </>
+                )}
+                {collapsed && pendingSuggestionsCount > 0 && (
+                  <span className="absolute top-1 right-1 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-surface" />
+                )}
               </NavLink>
             </>
           )}

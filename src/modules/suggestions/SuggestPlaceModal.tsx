@@ -629,6 +629,28 @@ export function SuggestPlaceModal({
                 </div>
               )}
 
+              {/* Easy location picker: search any place, paste link, My GPS, or click map */}
+              <div className="space-y-2">
+                <LocationPickerMap
+                  label="Easy search & pick location (auto-fills details)"
+                  value={{
+                    placeName: form.placeName,
+                    city: form.city,
+                    district: form.district,
+                    state: form.state,
+                    country: form.country,
+                    latitude: form.latitude,
+                    longitude: form.longitude,
+                  }}
+                  catalog={destinations}
+                  onChange={handleLocationPicked}
+                  heightClass="h-48"
+                />
+                <p className="text-[11px] text-ink-muted">
+                  {td('When you submit, the Admin receives a real-time notification to verify and publish this place on the website.')}
+                </p>
+              </div>
+
               {/* Step 1: Ultra-simple required fields */}
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                 <div className="sm:col-span-2">
@@ -1037,22 +1059,6 @@ export function SuggestPlaceModal({
                         </p>
                       </div>
                     )}
-
-                    <LocationPickerMap
-                      label="Drop pin or pick verified location"
-                      value={{
-                        placeName: form.placeName,
-                        city: form.city,
-                        district: form.district,
-                        state: form.state,
-                        country: form.country,
-                        latitude: form.latitude,
-                        longitude: form.longitude,
-                      }}
-                      catalog={destinations}
-                      onChange={handleLocationPicked}
-                      heightClass="h-48"
-                    />
 
                     <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                       <div>
