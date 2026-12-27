@@ -845,6 +845,48 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setAuthLoading(true);
     setAuthError(null);
+
+    const isMobileBrowser =
+      typeof window !== 'undefined' &&
+      (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+        window.matchMedia('(max-width: 767px)').matches);
+
+    const startRedirect = async (): Promise<boolean> => {
+      try {
+        try {
+          sessionStorage.setItem('tm_google_redirect_pending', '1');
+        } catch {
+          /* ignore */
+        }
+        await signInWithRedirect(auth, googleProvider);
+        return false;
+      } catch (redirErr) {
+        try {
+          sessionStorage.removeItem('tm_google_redirect_pending');
+        } catch {
+          /* ignore */
+        }
+        const redirCode = (redirErr as { code?: string })?.code ?? '';
+        setAuthError(
+          mapFirebaseAuthError(
+            redirCode,
+            redirErr instanceof Error ? redirErr.message : undefined,
+          ),
+        );
+        return false;
+      }
+    };
+
+    // On mobile browsers (Android Chrome / iOS Safari / in-app tabs), popups frequently close
+    // before finishing login. Use same-origin redirect directly (authDomain = travelmateai-seven.vercel.app).
+    if (isMobileBrowser) {
+      try {
+        return await startRedirect();
+      } finally {
+        setAuthLoading(false);
+      }
+    }
+
     try {
       await signInWithPopup(auth, googleProvider);
       return true;
@@ -852,31 +894,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const code = (err as { code?: string })?.code ?? '';
       if (
         code === 'auth/popup-blocked' ||
+        code === 'auth/popup-closed-by-user' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
-        try {
-          try {
-            sessionStorage.setItem('tm_google_redirect_pending', '1');
-          } catch {
-            /* ignore */
-          }
-          await signInWithRedirect(auth, googleProvider);
-          return false;
-        } catch (redirErr) {
-          try {
-            sessionStorage.removeItem('tm_google_redirect_pending');
-          } catch {
-            /* ignore */
-          }
-          const redirCode = (redirErr as { code?: string })?.code ?? '';
-          setAuthError(
-            mapFirebaseAuthError(
-              redirCode,
-              redirErr instanceof Error ? redirErr.message : undefined,
-            ),
-          );
-          return false;
-        }
+        return await startRedirect();
       }
       if (code === 'auth/cancelled-popup-request') {
         return false;

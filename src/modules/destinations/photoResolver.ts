@@ -82,7 +82,7 @@ export interface ResolvedPhoto {
   source: 'wikimedia' | 'none';
 }
 
-const CACHE_KEY = 'travelmate_ai_hd_photo_cache_v1';
+const CACHE_KEY = 'travelmate_ai_hd_photo_cache_v2';
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 
 interface CachedEntry {

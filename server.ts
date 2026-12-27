@@ -482,6 +482,110 @@ export function createApiApp() {
     }
   }
 
+  async function fetchWikimediaCommonsPhoto(query: string): Promise<{ imageUrl: string; attribution: string } | null> {
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=5&gsrsearch=${encodeURIComponent(query)}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'TravelMateAI/1.0 (https://travelmate-ai.example; destination-gallery)',
+          Accept: 'application/json',
+        },
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              title?: string;
+              imageinfo?: Array<{
+                url?: string;
+                thumburl?: string;
+                width?: number;
+                height?: number;
+                mime?: string;
+              }>;
+            }
+          >;
+        };
+      };
+      const pages = Object.values(data.query?.pages ?? {});
+      for (const p of pages) {
+        const info = p.imageinfo?.[0];
+        if (!info || !info.mime?.startsWith('image/jpeg')) continue;
+        if ((info.width ?? 0) < 500) continue;
+        const chosen = info.thumburl || info.url;
+        if (!chosen || !isValidWikimediaPhotoUrl(chosen)) continue;
+        return {
+          imageUrl: chosen,
+          attribution: p.title ? `Wikimedia Commons · ${p.title.replace(/^File:/i, '').replace(/\.[^.]+$/, '')}` : 'Wikimedia Commons',
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async function fetchWikipediaSummaryFull(title: string): Promise<{
+    title: string;
+    extract: string;
+    sourceUrl: string | null;
+    imageUrl: string | null;
+    attribution: string | null;
+  } | null> {
+    const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'TravelMateAI/1.0 (https://travelmate-ai.example; place-info)',
+          Accept: 'application/json',
+        },
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as {
+        type?: string;
+        title?: string;
+        extract?: string;
+        content_urls?: { desktop?: { page?: string } };
+        thumbnail?: { source?: string; width?: number };
+        originalimage?: { source?: string; width?: number };
+      };
+      if (data.type === 'disambiguation') return null;
+
+      let imageUrl: string | null = null;
+      const orig = data.originalimage;
+      const thumb = data.thumbnail;
+      if (thumb?.source && isValidWikimediaPhotoUrl(thumb.source) && thumb.source.includes('/thumb/')) {
+        imageUrl = toHdThumbUrl(thumb.source, 1280);
+      } else if (orig?.source && isValidWikimediaPhotoUrl(orig.source) && (orig.width ?? 0) >= 500) {
+        imageUrl = toHdThumbUrl(orig.source, 1400);
+      } else if (thumb?.source && isValidWikimediaPhotoUrl(thumb.source) && (thumb.width ?? 0) >= 300) {
+        imageUrl = thumb.source;
+      }
+
+      return {
+        title: data.title || title,
+        extract: (data.extract || '').trim(),
+        sourceUrl: data.content_urls?.desktop?.page ?? null,
+        imageUrl,
+        attribution: imageUrl ? `Wikimedia Commons · ${data.title || title}` : null,
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   app.get('/api/destination-photo', async (req: Request, res: Response) => {
     const parsed = destinationPhotoQuerySchema.safeParse(req.query);
     if (!parsed.success) {
@@ -501,22 +605,30 @@ export function createApiApp() {
 
     const strippedName = name.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
     const directCandidates = Array.from(
-      new Set([name, strippedName, `${strippedName}, ${state}`, `${strippedName} ${city}`].filter(Boolean)),
+      new Set([name, strippedName, `${strippedName}, ${city}`, `${strippedName}, ${state}`].filter(Boolean)),
     );
 
     let hit: { imageUrl: string; attribution: string } | null = null;
-    for (const candidate of directCandidates.slice(0, 2)) {
+    for (const candidate of directCandidates.slice(0, 3)) {
       hit = await fetchWikipediaSummaryPhoto(candidate);
       if (hit) break;
     }
 
     if (!hit) {
       const searchTitle = await searchWikipediaBestTitle(
-        [strippedName, state || city, 'India'].filter(Boolean).join(' '),
+        [strippedName, city || state].filter(Boolean).join(' '),
       );
       if (searchTitle) {
         hit = await fetchWikipediaSummaryPhoto(searchTitle);
       }
+    }
+
+    // Fallback to Wikimedia Commons direct JPEG search (great for key attractions & smaller landmarks)
+    if (!hit) {
+      hit = await fetchWikimediaCommonsPhoto(strippedName);
+    }
+    if (!hit && city) {
+      hit = await fetchWikimediaCommonsPhoto(`${strippedName} ${city}`);
     }
 
     photoCache.set(cacheKey, {
@@ -537,6 +649,80 @@ export function createApiApp() {
       attribution: hit?.attribution ?? null,
       source: hit ? 'wikimedia' : 'none',
     });
+  });
+
+  // Free place details + HD photo aggregator (Wikipedia + Wikimedia Commons, no API key required)
+  const placeInfoCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      payload: {
+        title: string | null;
+        shortDescription: string | null;
+        description: string | null;
+        imageUrl: string | null;
+        attribution: string | null;
+        sourceUrl: string | null;
+      };
+    }
+  >();
+
+  app.get('/api/place-info', async (req: Request, res: Response) => {
+    const parsed = destinationPhotoQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Place name is required.' });
+    }
+    const { name, city, state } = parsed.data;
+    const cacheKey = `${name.toLowerCase()}|${city.toLowerCase()}|${state.toLowerCase()}`;
+    const hitCache = placeInfoCache.get(cacheKey);
+    if (hitCache && hitCache.expiresAt > Date.now()) {
+      return res.json(hitCache.payload);
+    }
+
+    const stripped = name.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+    let wiki = await fetchWikipediaSummaryFull(stripped);
+    if (!wiki && city) {
+      wiki = await fetchWikipediaSummaryFull(`${stripped}, ${city}`);
+    }
+    if (!wiki) {
+      const bestTitle = await searchWikipediaBestTitle([stripped, city || state].filter(Boolean).join(' '));
+      if (bestTitle) {
+        wiki = await fetchWikipediaSummaryFull(bestTitle);
+      }
+    }
+
+    let imageUrl = wiki?.imageUrl ?? null;
+    let attribution = wiki?.attribution ?? null;
+    if (!imageUrl) {
+      const commons =
+        (await fetchWikimediaCommonsPhoto(stripped)) ??
+        (city ? await fetchWikimediaCommonsPhoto(`${stripped} ${city}`) : null);
+      if (commons) {
+        imageUrl = commons.imageUrl;
+        attribution = commons.attribution;
+      }
+    }
+
+    const rawExtract = wiki?.extract ?? '';
+    const firstSentence = rawExtract.split(/(?<=[.!?])\s+/)[0]?.trim() || rawExtract;
+    const payload = {
+      title: wiki?.title ?? null,
+      shortDescription: firstSentence ? firstSentence.slice(0, 260) : null,
+      description: rawExtract ? rawExtract.slice(0, 1100) : null,
+      imageUrl,
+      attribution,
+      sourceUrl: wiki?.sourceUrl ?? null,
+    };
+
+    placeInfoCache.set(cacheKey, {
+      expiresAt: Date.now() + (imageUrl || rawExtract ? PHOTO_CACHE_TTL_MS : 1000 * 60 * 30),
+      payload,
+    });
+    if (placeInfoCache.size > 1000) {
+      const oldest = placeInfoCache.keys().next().value;
+      if (oldest) placeInfoCache.delete(oldest);
+    }
+    return res.json(payload);
   });
 
   app.post('/api/ai/itinerary', async (req: Request, res: Response) => {

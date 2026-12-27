@@ -6,9 +6,12 @@ import {
   Check,
   Copy,
   Download,
+  Loader2,
+  MapPin,
   MessageSquare,
   RotateCcw,
   Route,
+  Search,
   Send,
   Sparkles,
   Trash2,
@@ -104,7 +107,69 @@ export function AiPlannerPage() {
   // Planner form state
   const [startingLocation, setStartingLocation] = useState(profile.homeCity || 'Hyderabad');
   const [destination, setDestination] = useState(searchParams.get('destination') ?? 'Tirumala Temple');
+  const [destDropdownOpen, setDestDropdownOpen] = useState(false);
+  const [destOsmResults, setDestOsmResults] = useState<Array<{ placeName: string; city: string; state: string; country: string }>>([]);
+  const [destSearching, setDestSearching] = useState(false);
+  const destSearchWrapRef = useRef<HTMLDivElement>(null);
+  const [travelDateMode, setTravelDateMode] = useState<'month' | 'date'>('month');
   const [travelDate, setTravelDate] = useState('');
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (destSearchWrapRef.current && !destSearchWrapRef.current.contains(e.target as Node)) {
+        setDestDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
+
+  useEffect(() => {
+    const q = destination.trim();
+    if (!destDropdownOpen || q.length < 2) {
+      setDestOsmResults([]);
+      setDestSearching(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setDestSearching(true);
+      fetch(`/api/place-search?q=${encodeURIComponent(q)}&indiaOnly=0`)
+        .then(async (r) => {
+          if (!r.ok) return [];
+          const data = (await r.json()) as {
+            results?: Array<{ placeName: string; city: string; state: string; country: string }>;
+          };
+          return Array.isArray(data.results) ? data.results : [];
+        })
+        .then((list) => {
+          if (!cancelled) setDestOsmResults(list.slice(0, 5));
+        })
+        .catch(() => {
+          if (!cancelled) setDestOsmResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setDestSearching(false);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [destination, destDropdownOpen]);
+
+  const matchingCatalogDests = (() => {
+    const q = destination.trim().toLowerCase();
+    if (!q) return destinations.slice(0, 8);
+    return destinations
+      .filter(
+        (d) =>
+          d.name.toLowerCase().includes(q) ||
+          d.city.toLowerCase().includes(q) ||
+          d.state.toLowerCase().includes(q),
+      )
+      .slice(0, 6);
+  })();
   const [days, setDays] = useState('3');
   const [travellers, setTravellers] = useState('2');
   const [budgetLevel, setBudgetLevel] = useState<'Budget' | 'Moderate' | 'Comfort' | 'Luxury'>(
@@ -422,24 +487,87 @@ export function AiPlannerPage() {
               )}
             </div>
 
-            <div>
+            <div ref={destSearchWrapRef} className="relative">
               <label htmlFor="plan-dest" className="mb-1.5 block text-xs font-medium text-ink-muted">
                 {td('Destination')} *
               </label>
-              <input
-                id="plan-dest"
-                type="text"
-                list="catalog-dest-list"
-                value={destination}
-                onChange={(e) => setDestination(e.target.value)}
-                className="h-10 w-full rounded-lg border border-line bg-surface-muted px-3 text-sm text-ink focus:border-accent focus:bg-surface focus:outline-none"
-                placeholder={td('e.g., Tirumala Temple, Hampi, Munnar')}
-              />
-              <datalist id="catalog-dest-list">
-                {destinations.map((d) => (
-                  <option key={d.id} value={d.name} />
-                ))}
-              </datalist>
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+                <input
+                  id="plan-dest"
+                  type="text"
+                  autoComplete="off"
+                  value={destination}
+                  onFocus={() => setDestDropdownOpen(true)}
+                  onChange={(e) => {
+                    setDestination(e.target.value);
+                    setDestDropdownOpen(true);
+                  }}
+                  className="h-10 w-full rounded-lg border border-line bg-surface-muted pr-9 pl-9 text-sm text-ink focus:border-accent focus:bg-surface focus:outline-none"
+                  placeholder={td('Search destination (e.g., Tirumala, Hampi, Munnar)...')}
+                />
+                {destSearching && (
+                  <Loader2 className="absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 animate-spin text-accent" />
+                )}
+              </div>
+
+              {destDropdownOpen && (matchingCatalogDests.length > 0 || destOsmResults.length > 0 || destSearching) && (
+                <div className="absolute inset-x-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-xl border border-line bg-surface shadow-xl">
+                  {matchingCatalogDests.length > 0 && (
+                    <>
+                      <div className="border-b border-line/60 bg-surface-muted/70 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
+                        {td('TravelMate AI Catalog')}
+                      </div>
+                      {matchingCatalogDests.map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => {
+                            setDestination(d.name);
+                            setDestDropdownOpen(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 border-b border-line/50 px-3 py-2 text-left text-xs last:border-b-0 hover:bg-surface-muted"
+                        >
+                          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-ink">
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-accent-text" />
+                            <span className="truncate">{d.name}</span>
+                          </span>
+                          <span className="shrink-0 text-[11px] text-ink-subtle">
+                            {d.city}, {d.state}
+                          </span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  {destOsmResults.length > 0 && (
+                    <>
+                      <div className="border-b border-line/60 bg-surface-muted/70 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
+                        {td('OpenStreetMap live search')}
+                      </div>
+                      {destOsmResults.map((item, idx) => (
+                        <button
+                          key={`${item.placeName}-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            setDestination(item.placeName);
+                            setDestDropdownOpen(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 border-b border-line/50 px-3 py-2 text-left text-xs last:border-b-0 hover:bg-surface-muted"
+                        >
+                          <span className="truncate font-medium text-ink">{item.placeName}</span>
+                          <span className="shrink-0 text-[11px] text-ink-subtle">
+                            {[item.city, item.state, item.country].filter(Boolean).join(', ')}
+                          </span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  {destSearching && matchingCatalogDests.length === 0 && destOsmResults.length === 0 && (
+                    <p className="px-3 py-2 text-xs text-ink-subtle">{td('Searching destinations…')}</p>
+                  )}
+                </div>
+              )}
+
               {fieldErrors.destination && (
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{td(fieldErrors.destination)}</p>
               )}
@@ -447,15 +575,42 @@ export function AiPlannerPage() {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="plan-date" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                  {td('Travel date / month')}
-                </label>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label htmlFor="plan-date" className="text-xs font-medium text-ink-muted">
+                    {travelDateMode === 'month' ? td('Travel month') : td('Travel date')}
+                  </label>
+                  <div className="inline-flex rounded-md border border-line bg-surface-muted p-0.5 text-[10px] font-medium">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTravelDateMode('month');
+                        setTravelDate('');
+                      }}
+                      className={`rounded px-2 py-0.5 ${
+                        travelDateMode === 'month' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {td('Month')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTravelDateMode('date');
+                        setTravelDate('');
+                      }}
+                      className={`rounded px-2 py-0.5 ${
+                        travelDateMode === 'date' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {td('Date')}
+                    </button>
+                  </div>
+                </div>
                 <input
                   id="plan-date"
-                  type="text"
+                  type={travelDateMode === 'month' ? 'month' : 'date'}
                   value={travelDate}
                   onChange={(e) => setTravelDate(e.target.value)}
-                  placeholder={td('e.g., January 2027')}
                   className="h-10 w-full rounded-lg border border-line bg-surface-muted px-3 text-sm text-ink focus:border-accent focus:bg-surface focus:outline-none"
                 />
               </div>

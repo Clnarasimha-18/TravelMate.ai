@@ -1135,12 +1135,32 @@ export function AdminPage() {
                     </p>
                   ) : (
                     <ul className="mt-3 divide-y divide-line">
-                      {recentlyAdded.map((d) => (
-                        <li key={d.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
-                          <span className="truncate font-medium text-ink">{d.name}</span>
-                          <span className="shrink-0 text-ink-subtle">{d.city}, {d.state}</span>
-                        </li>
-                      ))}
+                      {recentlyAdded.map((d) => {
+                        const addedDate = d.createdAt ? new Date(d.createdAt) : null;
+                        const addedLabel =
+                          addedDate && !Number.isNaN(addedDate.getTime())
+                            ? new Intl.DateTimeFormat('en-IN', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              }).format(addedDate)
+                            : td('Date unavailable');
+                        return (
+                          <li key={d.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-ink">{d.name}</div>
+                              <div className="truncate text-[11px] text-ink-subtle">
+                                {d.city}, {d.state}
+                              </div>
+                            </div>
+                            <span className="shrink-0 rounded bg-surface-muted px-2 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
+                              {td('Added')}: {addedLabel}
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>
@@ -1155,21 +1175,39 @@ export function AdminPage() {
                     </p>
                   ) : (
                     <ul className="mt-3 divide-y divide-line">
-                      {recentlyUpdated.map((d) => (
-                        <li key={d.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
-                          <span className="truncate font-medium text-ink">{d.name}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setForm(toFormState(d));
-                              setSection('add-destination');
-                            }}
-                            className="shrink-0 font-medium text-accent-text hover:underline"
-                          >
-                            {td('Edit')}
-                          </button>
-                        </li>
-                      ))}
+                      {recentlyUpdated.map((d) => {
+                        const updDate = d.updatedAt ? new Date(d.updatedAt) : null;
+                        const updLabel =
+                          updDate && !Number.isNaN(updDate.getTime())
+                            ? new Intl.DateTimeFormat('en-IN', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              }).format(updDate)
+                            : td('Date unavailable');
+                        return (
+                          <li key={d.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-ink">{d.name}</div>
+                              <div className="font-mono text-[10px] text-ink-subtle tabular-nums">
+                                {td('Changed on')}: {updLabel}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setForm(toFormState(d));
+                                setSection('add-destination');
+                              }}
+                              className="shrink-0 font-medium text-accent-text hover:underline"
+                            >
+                              {td('Edit')}
+                            </button>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>

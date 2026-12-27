@@ -153,9 +153,16 @@ export function AttractionManager({
     }
   };
 
-  const handleAutoFillDetailsAnd3D = async (onlyPhoto = false) => {
+  const handleAutoFillDetailsAnd3D = async (
+    onlyPhoto = false,
+    override?: { name?: string; city?: string; state?: string; lat?: number; lng?: number },
+  ) => {
     if (!selectedDestination) return;
-    const cleanName = draft.name.trim() || draft.locationName.split(',')[0]?.trim() || '';
+    const cleanName =
+      override?.name?.trim() ||
+      draft.name.trim() ||
+      draft.locationName.split(',')[0]?.trim() ||
+      '';
     if (!cleanName) {
       setFeedback({
         type: 'err',
@@ -166,21 +173,44 @@ export function AttractionManager({
 
     setAutoFilling(true);
     setFeedback(null);
+    const useLat = override?.lat ?? draft.latitude;
+    const useLng = override?.lng ?? draft.longitude;
+    const searchCity = override?.city?.trim() || draft.city.trim() || selectedDestination.city;
+    const searchState = override?.state?.trim() || draft.state.trim() || selectedDestination.state;
+
     let foundImage = draft.imageUrl.trim();
+    let wikiShort: string | null = null;
+    let wikiFull: string | null = null;
     try {
-      const searchCity = draft.city.trim() || selectedDestination.city;
-      const searchState = draft.state.trim() || selectedDestination.state;
       const resp = await fetch(
-        `/api/destination-photo?name=${encodeURIComponent(cleanName)}&city=${encodeURIComponent(searchCity)}&state=${encodeURIComponent(searchState)}`,
+        `/api/place-info?name=${encodeURIComponent(cleanName)}&city=${encodeURIComponent(searchCity)}&state=${encodeURIComponent(searchState)}`,
       );
       if (resp.ok) {
-        const data = (await resp.json()) as { imageUrl?: string };
+        const data = (await resp.json()) as {
+          imageUrl?: string | null;
+          shortDescription?: string | null;
+          description?: string | null;
+        };
         if (data.imageUrl && isSafeImageAssetUrl(data.imageUrl)) {
           foundImage = data.imageUrl;
         }
+        if (data.shortDescription) wikiShort = data.shortDescription;
+        if (data.description) wikiFull = data.description;
+      }
+      // Secondary photo lookup fallback if place-info had no photo
+      if (!foundImage || (onlyPhoto && foundImage === draft.imageUrl.trim())) {
+        const pResp = await fetch(
+          `/api/destination-photo?name=${encodeURIComponent(cleanName)}&city=${encodeURIComponent(searchCity)}&state=${encodeURIComponent(searchState)}`,
+        );
+        if (pResp.ok) {
+          const pData = (await pResp.json()) as { imageUrl?: string | null };
+          if (pData.imageUrl && isSafeImageAssetUrl(pData.imageUrl)) {
+            foundImage = pData.imageUrl;
+          }
+        }
       }
     } catch {
-      // Non-fatal: still auto-fill descriptions and 3D aerial view
+      // Non-fatal: still auto-fill factual fallback descriptions and 3D aerial view
     } finally {
       setAutoFilling(false);
     }
@@ -188,12 +218,10 @@ export function AttractionManager({
     const distKm = haversineDistanceKm(
       selectedDestination.latitude,
       selectedDestination.longitude,
-      draft.latitude,
-      draft.longitude,
+      useLat,
+      useLng,
     );
-    const locLabel = [draft.city || selectedDestination.city, draft.state || selectedDestination.state]
-      .filter(Boolean)
-      .join(', ');
+    const locLabel = [searchCity, searchState].filter(Boolean).join(', ');
 
     if (onlyPhoto) {
       if (foundImage && foundImage !== draft.imageUrl.trim()) {
@@ -202,7 +230,7 @@ export function AttractionManager({
       } else {
         setFeedback({
           type: 'err',
-          text: td('No free Wikimedia photo found automatically. You can still use the 3D Aerial preview or paste an image URL.'),
+          text: td('No free Wikimedia photo found automatically for that exact name. Try a shorter name or paste an image URL.'),
         });
       }
       return;
@@ -213,18 +241,20 @@ export function AttractionManager({
       name: prev.name.trim() || cleanName,
       imageUrl: foundImage || prev.imageUrl,
       shortDescription:
+        wikiShort ||
         prev.shortDescription.trim() ||
         `${cleanName} is a key attraction connected to ${selectedDestination.name} (~${distKm} km) in ${locLabel}.`,
       description:
+        wikiFull ||
         prev.description.trim() ||
-        `${cleanName} is located in ${locLabel} (${draft.latitude.toFixed(4)}°N, ${draft.longitude.toFixed(4)}°E), approximately ${distKm} km from the main destination ${selectedDestination.name}. Always verify current visiting hours and entry details locally before travelling.`,
+        `${cleanName} is located in ${locLabel} (${useLat.toFixed(4)}°N, ${useLng.toFixed(4)}°E), approximately ${distKm} km from the main destination ${selectedDestination.name}. Always verify current visiting hours and entry details locally before travelling.`,
       bestVisitingTime: prev.bestVisitingTime.trim() || getSuggestedVisitingTime(prev.category),
     }));
     setFeedback({
       type: 'ok',
       text: foundImage
-        ? td(`Auto-filled details, free HD photo & 3D preview for "${cleanName}". Review and click Save to store it on your website!`)
-        : td(`Auto-filled details & 3D Aerial preview for "${cleanName}". Add a photo URL if desired, then click Save!`),
+        ? td(`Auto-filled details (Wikipedia/OSM), free HD photo & 3D preview for "${cleanName}"!`)
+        : td(`Auto-filled details & 3D Aerial preview for "${cleanName}". No photo matched automatically — you can paste one or retry.`),
     });
   };
 
@@ -336,7 +366,7 @@ export function AttractionManager({
     setLocationPickedExplicitly(true);
     setDraft((prev) => ({
       ...prev,
-      name: prev.name.trim() ? prev.name : picked.placeName,
+      name: picked.placeName && !picked.placeName.match(/^-?\d/) ? (prev.name.trim() ? prev.name : picked.placeName) : prev.name,
       locationName: picked.formattedAddress || picked.placeName,
       city: picked.city || prev.city,
       district: picked.district || prev.district,
@@ -346,6 +376,19 @@ export function AttractionManager({
       longitude: picked.longitude,
       placeId: picked.placeId || prev.placeId,
     }));
+
+    // Automatically fetch real Wikipedia summary + Wikimedia HD photo for the selected/pasted location
+    const targetName =
+      (draft.name.trim() || (picked.placeName && !picked.placeName.match(/^-?\d/) ? picked.placeName : '')).trim();
+    if (targetName.length >= 2) {
+      void handleAutoFillDetailsAnd3D(false, {
+        name: targetName,
+        city: picked.city,
+        state: picked.state,
+        lat: picked.latitude,
+        lng: picked.longitude,
+      });
+    }
   };
 
   const handleSave = async (e: FormEvent, addAnotherAfter = false) => {
@@ -499,10 +542,49 @@ export function AttractionManager({
             <input
               type="text"
               value={destSearch}
-              onChange={(e) => setDestSearch(e.target.value)}
-              placeholder={td('Type Tirupati, Hyderabad, Goa, Araku...')}
+              onChange={(e) => {
+                const next = e.target.value;
+                setDestSearch(next);
+                const q = next.trim().toLowerCase();
+                if (q.length >= 2) {
+                  const first = destinations.find(
+                    (d) =>
+                      d.name.toLowerCase().includes(q) ||
+                      d.city.toLowerCase().includes(q) ||
+                      d.state.toLowerCase().includes(q),
+                  );
+                  if (first && first.id !== selectedDestination?.id) {
+                    onSelectDestinationId(first.id);
+                    setFormOpen(false);
+                    setFeedback(null);
+                  }
+                }
+              }}
+              placeholder={td('Type Tirupati, Taj Mahal, Hyderabad, Goa... (auto-shows key attractions)')}
               className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
             />
+            {destSearch.trim().length >= 2 && filteredDestOptions.length > 0 && (
+              <div className="mt-2 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+                {filteredDestOptions.slice(0, 8).map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectDestinationId(d.id);
+                      setFormOpen(false);
+                      setFeedback(null);
+                    }}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      d.id === selectedDestination?.id
+                        ? 'border-accent bg-accent text-white'
+                        : 'border-line bg-canvas text-ink-muted hover:border-gold hover:text-ink'
+                    }`}
+                  >
+                    {d.name}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-muted">
