@@ -205,6 +205,8 @@ export async function fetchPlaceSuggestionsAdmin(): Promise<PlaceSuggestion[]> {
   return (data as Record<string, unknown>[]).map(mapRowToPlaceSuggestion);
 }
 
+let suggestionChannelSeq = 0;
+
 export function subscribePlaceSuggestionsAdmin(
   onUpdate: (items: PlaceSuggestion[]) => void,
   onError?: (message: string) => void,
@@ -228,20 +230,30 @@ export function subscribePlaceSuggestionsAdmin(
 
   void refresh();
 
-  const channel = supabase
-    .channel('admin-place-suggestions')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'place_suggestions' },
-      () => {
-        void refresh();
-      },
-    )
-    .subscribe();
+  // Unique channel name per subscriber so Navbar badge and AdminPage can subscribe concurrently
+  suggestionChannelSeq += 1;
+  const channelName = `admin-place-suggestions-${suggestionChannelSeq}-${Date.now().toString(36)}`;
+  let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
+  try {
+    channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'place_suggestions' },
+        () => {
+          void refresh();
+        },
+      )
+      .subscribe();
+  } catch (err) {
+    console.warn('Realtime subscription warning:', err);
+  }
 
   return () => {
     active = false;
-    void supabase!.removeChannel(channel);
+    if (channel && supabase) {
+      void supabase.removeChannel(channel);
+    }
   };
 }
 
