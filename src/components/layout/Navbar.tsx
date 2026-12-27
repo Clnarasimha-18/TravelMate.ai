@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import { APP_CONFIG, NAV_GROUPS } from '../../config/appConfig';
 import { useAppState } from '../../modules/auth/AuthContext';
+import { useSuggestPlace } from '../../modules/suggestions/SuggestPlaceContext';
+import { subscribePlaceSuggestionsAdmin } from '../../modules/suggestions/placeSuggestionsService';
 import { ThemeMenuButton, ThemeSegmentedControl } from '../../modules/theme/ThemeSwitcher';
 import { LanguageSwitcher } from '../../modules/i18n/LanguageSwitcher';
 import { useLanguage } from '../../modules/i18n/LanguageContext';
