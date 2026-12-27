@@ -42,6 +42,12 @@ interface LocationPickerMapProps {
   label?: string;
   heightClass?: string;
   allowIndiaOnlyToggle?: boolean;
+  anchorPoint?: {
+    lat: number;
+    lng: number;
+    title: string;
+    subtitle?: string;
+  };
 }
 
 function PlacesAutocompleteControl({
@@ -254,6 +260,7 @@ export function LocationPickerMap({
   label = 'Search & select location',
   heightClass = 'h-64',
   allowIndiaOnlyToggle = true,
+  anchorPoint,
 }: LocationPickerMapProps) {
   const { resolvedTheme } = useTheme();
   const { td, languageCode } = useLanguage();
@@ -651,19 +658,50 @@ export function LocationPickerMap({
             center={{ lat: safeLat, lng: safeLng }}
             zoom={12}
             markers={[
+              ...(anchorPoint && validateGlobalCoordinates(anchorPoint.lat, anchorPoint.lng)
+                ? [
+                    {
+                      id: 'anchor-main-dest',
+                      lat: anchorPoint.lat,
+                      lng: anchorPoint.lng,
+                      title: `${anchorPoint.title} (${td('Main destination')})`,
+                      subtitle: anchorPoint.subtitle,
+                      kind: 'primary' as const,
+                      color: '#047857',
+                      label: '★',
+                    },
+                  ]
+                : []),
               {
                 id: 'picked-pin',
                 lat: safeLat,
                 lng: safeLng,
                 title: value.placeName || td('Selected location'),
                 subtitle: `${safeLat.toFixed(4)}°, ${safeLng.toFixed(4)}°`,
-                kind: 'primary',
-                color: '#047857',
-                label: '★',
+                kind: anchorPoint ? ('attraction' as const) : ('primary' as const),
+                color: anchorPoint ? '#b45309' : '#047857',
+                label: anchorPoint ? '1' : '★',
               },
             ]}
+            polylines={
+              anchorPoint && validateGlobalCoordinates(anchorPoint.lat, anchorPoint.lng)
+                ? [
+                    {
+                      id: 'anchor-to-picked',
+                      points: [
+                        { lat: anchorPoint.lat, lng: anchorPoint.lng },
+                        { lat: safeLat, lng: safeLng },
+                      ],
+                      color: '#b45309',
+                      weight: 3,
+                      opacity: 0.9,
+                      dashed: true,
+                    },
+                  ]
+                : []
+            }
             onMapClick={(lat, lng) => void reverseFillAddress(lat, lng, true)}
-            fitBoundsKey={`${safeLat},${safeLng}`}
+            fitBoundsKey={`${safeLat},${safeLng}:${anchorPoint ? `${anchorPoint.lat},${anchorPoint.lng}` : ''}`}
             className="h-[260px] w-full"
             ariaLabel={td('Click map to pick coordinates')}
           />

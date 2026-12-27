@@ -7,12 +7,16 @@ import {
   EyeOff,
   Globe2,
   Image as ImageIcon,
+  Loader2,
   MapPin,
   Pencil,
   Plus,
+  Sparkles,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
+import { Attraction3DCard } from '../../components/ui/Attraction3DCard';
 import { DESTINATION_CATEGORIES, getCategoryLabel } from '../../config/appConfig';
 import type {
   Attraction,
@@ -25,6 +29,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { LocationPickerMap, type PickedLocation } from './LocationPickerMap';
 import {
   filterVisibleAttractions,
+  haversineDistanceKm,
   isSafeImageAssetUrl,
   reorderAttractions,
   slugifySafeId,
@@ -122,6 +127,101 @@ export function AttractionManager({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [activeLocale, setActiveLocale] = useState('te');
   const [showTranslations, setShowTranslations] = useState(false);
+  const [autoFilling, setAutoFilling] = useState(false);
+
+  const getSuggestedVisitingTime = (cat: DestinationCategoryId): string => {
+    switch (cat) {
+      case 'temples-spiritual':
+        return 'Early morning 6–9 AM or evening';
+      case 'waterfalls':
+        return 'Post-monsoon mornings (9 AM–4 PM)';
+      case 'beaches-islands':
+        return 'Sunrise or late afternoon sunset';
+      case 'forts-palaces':
+      case 'historical-monuments':
+        return 'Morning 8–11 AM or late afternoon';
+      case 'hill-stations':
+      case 'mountains-valleys':
+        return 'Early morning for clear views';
+      default:
+        return 'Morning or late afternoon';
+    }
+  };
+
+  const handleAutoFillDetailsAnd3D = async (onlyPhoto = false) => {
+    if (!selectedDestination) return;
+    const cleanName = draft.name.trim() || draft.locationName.split(',')[0]?.trim() || '';
+    if (!cleanName) {
+      setFeedback({
+        type: 'err',
+        text: td('Search or pick the attraction location first (or enter a name), then click Auto-fill.'),
+      });
+      return;
+    }
+
+    setAutoFilling(true);
+    setFeedback(null);
+    let foundImage = draft.imageUrl.trim();
+    try {
+      const searchCity = draft.city.trim() || selectedDestination.city;
+      const searchState = draft.state.trim() || selectedDestination.state;
+      const resp = await fetch(
+        `/api/destination-photo?name=${encodeURIComponent(cleanName)}&city=${encodeURIComponent(searchCity)}&state=${encodeURIComponent(searchState)}`,
+      );
+      if (resp.ok) {
+        const data = (await resp.json()) as { imageUrl?: string };
+        if (data.imageUrl && isSafeImageAssetUrl(data.imageUrl)) {
+          foundImage = data.imageUrl;
+        }
+      }
+    } catch {
+      // Non-fatal: still auto-fill descriptions and 3D aerial view
+    } finally {
+      setAutoFilling(false);
+    }
+
+    const distKm = haversineDistanceKm(
+      selectedDestination.latitude,
+      selectedDestination.longitude,
+      draft.latitude,
+      draft.longitude,
+    );
+    const locLabel = [draft.city || selectedDestination.city, draft.state || selectedDestination.state]
+      .filter(Boolean)
+      .join(', ');
+
+    if (onlyPhoto) {
+      if (foundImage && foundImage !== draft.imageUrl.trim()) {
+        setDraft((prev) => ({ ...prev, imageUrl: foundImage }));
+        setFeedback({ type: 'ok', text: td(`Found free HD photo for "${cleanName}" and updated 3D preview!`) });
+      } else {
+        setFeedback({
+          type: 'err',
+          text: td('No free Wikimedia photo found automatically. You can still use the 3D Aerial preview or paste an image URL.'),
+        });
+      }
+      return;
+    }
+
+    setDraft((prev) => ({
+      ...prev,
+      name: prev.name.trim() || cleanName,
+      imageUrl: foundImage || prev.imageUrl,
+      shortDescription:
+        prev.shortDescription.trim() ||
+        `${cleanName} is a key attraction connected to ${selectedDestination.name} (~${distKm} km) in ${locLabel}.`,
+      description:
+        prev.description.trim() ||
+        `${cleanName} is located in ${locLabel} (${draft.latitude.toFixed(4)}°N, ${draft.longitude.toFixed(4)}°E), approximately ${distKm} km from the main destination ${selectedDestination.name}. Always verify current visiting hours and entry details locally before travelling.`,
+      bestVisitingTime: prev.bestVisitingTime.trim() || getSuggestedVisitingTime(prev.category),
+    }));
+    setFeedback({
+      type: 'ok',
+      text: foundImage
+        ? td(`Auto-filled details, free HD photo & 3D preview for "${cleanName}". Review and click Save to store it on your website!`)
+        : td(`Auto-filled details & 3D Aerial preview for "${cleanName}". Add a photo URL if desired, then click Save!`),
+    });
+  };
 
   const selectedDestination = useMemo(
     () => destinations.find((d) => d.id === selectedDestinationId) ?? destinations[0],
@@ -191,6 +291,7 @@ export function AttractionManager({
     setLocationPickedExplicitly(true);
     setDraft((prev) => ({
       ...prev,
+      name: prev.name.trim() ? prev.name : picked.placeName,
       locationName: picked.formattedAddress || picked.placeName,
       city: picked.city || prev.city,
       district: picked.district || prev.district,
@@ -222,7 +323,7 @@ export function AttractionManager({
     if (draft.imageUrl.trim() && !isSafeImageAssetUrl(draft.imageUrl.trim())) {
       setFeedback({
         type: 'err',
-        text: td('Image URL must start with https:// or /. Raw base64 uploads are not stored in Firestore.'),
+        text: td('Image URL must start with https:// or /. Raw base64 uploads are not stored in Supabase Postgres.'),
       });
       return;
     }
@@ -421,24 +522,87 @@ export function AttractionManager({
           onSubmit={(e) => void handleSave(e, false)}
           className="space-y-5 rounded-xl border border-gold/40 bg-surface p-6"
         >
-          <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
             <div>
               <h3 className="font-display text-lg font-semibold text-ink">
                 {editingId ? td('Edit Key Attraction') : td('Add Key Attraction')}
               </h3>
               <p className="text-xs text-ink-muted">
-                {td('Linked to')} <span className="font-medium text-ink">{selectedDestination.name}</span>.{' '}
-                {td('Each attraction keeps its own distinct location and coordinates.')}
+                {td('Connected directly to Main Destination:')}{' '}
+                <span className="font-medium text-ink">{selectedDestination.name}</span>.{' '}
+                {td('Pick a location below — it auto-shows the distance, line, and 3D preview.')}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setFormOpen(false)}
-              aria-label={td('Close form')}
-              className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={autoFilling}
+                onClick={() => void handleAutoFillDetailsAnd3D(false)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gold/60 bg-gold/10 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-gold/20 disabled:opacity-60"
+              >
+                {autoFilling ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-gold" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5 text-gold" />
+                )}
+                <span>{autoFilling ? td('Generating…') : td('Auto-fill details & 3D')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                aria-label={td('Close form')}
+                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Prominent Main Destination Anchor Banner */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-50/70 p-3.5 dark:bg-emerald-950/30">
+            <div className="flex items-center gap-3">
+              {selectedDestination.imageUrl ? (
+                <img
+                  src={selectedDestination.imageUrl}
+                  alt={selectedDestination.name}
+                  referrerPolicy="no-referrer"
+                  className="h-12 w-16 shrink-0 rounded-lg border border-line object-cover"
+                />
+              ) : (
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-white">
+                  <Star className="h-5 w-5 fill-current" />
+                </div>
+              )}
+              <div>
+                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  <Star className="h-3 w-3 fill-current" />
+                  <span>{td('Main Destination')}</span>
+                </div>
+                <div className="font-display text-sm font-semibold text-ink">
+                  {selectedDestination.name}
+                </div>
+                <div className="text-[11px] text-ink-muted">
+                  {selectedDestination.city}, {selectedDestination.state} ·{' '}
+                  <span className="font-mono tabular-nums">
+                    {selectedDestination.latitude.toFixed(4)}°, {selectedDestination.longitude.toFixed(4)}°
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="rounded-lg border border-line bg-surface px-3 py-1.5 text-right text-xs">
+              <div className="text-[10px] uppercase tracking-wide text-ink-subtle">
+                {td('Distance from main')}
+              </div>
+              <div className="font-mono font-semibold text-accent-text tabular-nums">
+                ~{haversineDistanceKm(
+                  selectedDestination.latitude,
+                  selectedDestination.longitude,
+                  draft.latitude,
+                  draft.longitude,
+                )}{' '}
+                km
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -510,7 +674,7 @@ export function AttractionManager({
               </p>
             )}
             <LocationPickerMap
-              label="Attraction exact location & pin"
+              label="Attraction exact location & pin (shows connection to main destination)"
               value={{
                 placeName: draft.locationName,
                 city: draft.city,
@@ -521,10 +685,33 @@ export function AttractionManager({
                 longitude: draft.longitude,
                 placeId: draft.placeId,
               }}
+              anchorPoint={{
+                lat: selectedDestination.latitude,
+                lng: selectedDestination.longitude,
+                title: selectedDestination.name,
+                subtitle: `${selectedDestination.city}, ${selectedDestination.state}`,
+              }}
               catalog={destinations}
               onChange={handleLocationPick}
               heightClass="h-56"
             />
+
+          {/* Auto-generated Free Interactive 3D Preview Card */}
+          <div className="mt-4 rounded-xl border border-gold/30 bg-surface-muted/40 p-4">
+            <Attraction3DCard
+              name={draft.name || draft.locationName.split(',')[0] || 'New Key Attraction'}
+              mainDestinationName={selectedDestination.name}
+              city={draft.city || selectedDestination.city}
+              state={draft.state || selectedDestination.state}
+              country={draft.country || selectedDestination.country}
+              categoryLabel={getCategoryLabel(draft.category)}
+              latitude={draft.latitude}
+              longitude={draft.longitude}
+              mainLatitude={selectedDestination.latitude}
+              mainLongitude={selectedDestination.longitude}
+              imageUrl={draft.imageUrl && isSafeImageAssetUrl(draft.imageUrl) ? draft.imageUrl : undefined}
+            />
+          </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -568,9 +755,20 @@ export function AttractionManager({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-ink-muted">
-                {td('Main photograph URL (https:// or /assets/...)')}
-              </label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-ink-muted">
+                  {td('Main photograph URL (https:// or /assets/...)')}
+                </label>
+                <button
+                  type="button"
+                  disabled={autoFilling}
+                  onClick={() => void handleAutoFillDetailsAnd3D(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-text hover:bg-accent/20 disabled:opacity-60"
+                >
+                  {autoFilling ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                  <span>{autoFilling ? td('Finding…') : td('Auto-find HD photo')}</span>
+                </button>
+              </div>
               <input
                 type="text"
                 value={draft.imageUrl}
