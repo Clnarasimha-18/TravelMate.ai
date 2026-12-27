@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -28,15 +28,20 @@ import type {
 import { useLanguage } from '../i18n/LanguageContext';
 import { LocationPickerMap, type PickedLocation } from './LocationPickerMap';
 import {
+  buildCombinedDestinationAttractions,
   filterVisibleAttractions,
   haversineDistanceKm,
+  isApproximateAttraction,
+  isDerivedAttraction,
   isSafeImageAssetUrl,
   reorderAttractions,
   slugifySafeId,
   validateGlobalCoordinates,
+  type GeocodedAttractionCoord,
 } from '../attractions/attractionsLogic';
 import {
   deleteAttractionAdmin,
+  fetchGeocodedAttractionCoords,
   persistAttractionOrdersAdmin,
   saveAttractionAdmin,
 } from '../attractions/attractionsService';
@@ -248,6 +253,44 @@ export function AttractionManager({
     return filterVisibleAttractions(attractions, selectedDestination.id, true);
   }, [attractions, selectedDestination]);
 
+  const [geocodedCoords, setGeocodedCoords] = useState<Record<string, GeocodedAttractionCoord | null>>({});
+
+  useEffect(() => {
+    if (!selectedDestination) {
+      setGeocodedCoords({});
+      return;
+    }
+    let active = true;
+    setGeocodedCoords({});
+    const savedNames = new Set(linkedAttractions.map((a) => a.name.toLowerCase().trim()));
+    const toGeocode = (selectedDestination.attractions ?? []).filter(
+      (n) => n.trim() && !savedNames.has(n.toLowerCase().trim()),
+    );
+    if (toGeocode.length > 0) {
+      void fetchGeocodedAttractionCoords(selectedDestination, toGeocode).then((resolved) => {
+        if (!active) return;
+        setGeocodedCoords(resolved);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [selectedDestination?.id, linkedAttractions.length]);
+
+  const allKeyAttractions = useMemo(() => {
+    if (!selectedDestination) return [];
+    return buildCombinedDestinationAttractions(
+      selectedDestination,
+      linkedAttractions,
+      geocodedCoords,
+    );
+  }, [selectedDestination, linkedAttractions, geocodedCoords]);
+
+  const builtInCount = useMemo(
+    () => allKeyAttractions.filter((a) => isDerivedAttraction(a)).length,
+    [allKeyAttractions],
+  );
+
   const openNewForm = () => {
     setEditingId(null);
     setDraft(makeEmptyDraft(selectedDestination));
@@ -258,9 +301,11 @@ export function AttractionManager({
   };
 
   const openEditForm = (attr: Attraction) => {
-    setEditingId(attr.id);
+    const derived = isDerivedAttraction(attr);
+    // Built-in attractions don't have a Supabase row yet: editing creates one cleanly on Save.
+    setEditingId(derived ? null : attr.id);
     setDraft({
-      id: attr.id,
+      id: derived ? null : attr.id,
       name: attr.name,
       category: attr.category,
       shortDescription: attr.shortDescription,
@@ -272,7 +317,7 @@ export function AttractionManager({
       locationName: attr.locationName,
       latitude: attr.latitude,
       longitude: attr.longitude,
-      placeId: attr.placeId ?? '',
+      placeId: derived ? '' : (attr.placeId ?? ''),
       imageUrl: attr.imageUrl ?? '',
       galleryText: (attr.galleryUrls ?? []).join('\n'),
       bestVisitingTime: attr.bestVisitingTime ?? '',
@@ -281,7 +326,7 @@ export function AttractionManager({
       status: attr.status,
       translations: attr.translations ? { ...attr.translations } : {},
     });
-    setLocationPickedExplicitly(true);
+    setLocationPickedExplicitly(!derived && !isApproximateAttraction(attr));
     setShowTranslations(Boolean(attr.translations && Object.keys(attr.translations).length > 0));
     setFeedback(null);
     setFormOpen(true);
@@ -489,7 +534,8 @@ export function AttractionManager({
               <span className="font-mono tabular-nums">
                 {selectedDestination.latitude.toFixed(4)}°, {selectedDestination.longitude.toFixed(4)}°
               </span>{' '}
-              · {linkedAttractions.length} {td('linked attractions')}
+              · {allKeyAttractions.length} {td('key attractions')}
+              {builtInCount > 0 ? ` (${linkedAttractions.length} ${td('saved')}, ${builtInCount} ${td('built-in')})` : ''}
             </div>
             <button
               type="button"
@@ -905,22 +951,24 @@ export function AttractionManager({
         </form>
       )}
 
-      {/* Linked Attractions List */}
+      {/* Linked Attractions List (All Saved + Built-in Key Attractions) */}
       <div className="rounded-xl border border-line bg-surface">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
           <h3 className="font-display text-base font-semibold text-ink">
-            {td('Linked key attractions')} ({linkedAttractions.length})
+            {td('All key attractions')} ({allKeyAttractions.length})
           </h3>
           <span className="text-xs text-ink-subtle">
-            {td('Displayed in order on the destination detail page.')}
+            {builtInCount > 0
+              ? td('Click Edit on any built-in attraction to customize its location, photo, 3D card & save it to Supabase.')
+              : td('Displayed in order on the destination detail page.')}
           </span>
         </div>
 
-        {linkedAttractions.length === 0 ? (
+        {allKeyAttractions.length === 0 ? (
           <div className="p-8 text-center">
             <MapPin className="mx-auto h-7 w-7 text-ink-subtle" />
             <p className="mt-2 text-sm font-medium text-ink">
-              {td('No structured attractions linked yet.')}
+              {td('No key attractions linked yet.')}
             </p>
             <p className="mt-1 text-xs text-ink-muted">
               {td('Add attractions like temples, viewpoints, beaches, museums, or monuments with their own exact coordinates.')}
@@ -936,7 +984,11 @@ export function AttractionManager({
           </div>
         ) : (
           <ul className="divide-y divide-line">
-            {linkedAttractions.map((attr, idx) => (
+            {allKeyAttractions.map((attr, idx) => {
+              const isBuiltIn = isDerivedAttraction(attr);
+              const isApprox = isApproximateAttraction(attr);
+              const savedIdx = linkedAttractions.findIndex((s) => s.id === attr.id);
+              return (
               <li key={attr.id} className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 items-start gap-3">
                   <div className="flex h-16 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-surface-muted">
@@ -950,15 +1002,21 @@ export function AttractionManager({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-[11px] font-semibold text-gold">#{idx + 1}</span>
                       <span className="truncate font-display text-sm font-semibold text-ink">{attr.name}</span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                          attr.status === 'published'
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                        }`}
-                      >
-                        {attr.status}
-                      </span>
+                      {isBuiltIn ? (
+                        <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-700 dark:text-sky-300">
+                          {isApprox ? td('Built-in · approx.') : td('Built-in · OSM')}
+                        </span>
+                      ) : (
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                            attr.status === 'published'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {td('Saved')} · {attr.status}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-0.5 line-clamp-1 text-xs text-ink-muted">
                       {getCategoryLabel(attr.category)} · {attr.locationName || attr.city}
@@ -970,51 +1028,63 @@ export function AttractionManager({
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={() => void handleReorder(attr.id, 'up')}
-                    aria-label={td('Move up')}
-                    className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-40"
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === linkedAttractions.length - 1}
-                    onClick={() => void handleReorder(attr.id, 'down')}
-                    aria-label={td('Move down')}
-                    className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-40"
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleStatus(attr)}
-                    aria-label={attr.status === 'published' ? td('Move to draft') : td('Publish')}
-                    className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink"
-                  >
-                    {attr.status === 'published' ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  </button>
+                  {!isBuiltIn && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={savedIdx <= 0}
+                        onClick={() => void handleReorder(attr.id, 'up')}
+                        aria-label={td('Move up')}
+                        className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-40"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savedIdx === -1 || savedIdx >= linkedAttractions.length - 1}
+                        onClick={() => void handleReorder(attr.id, 'down')}
+                        aria-label={td('Move down')}
+                        className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-40"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleStatus(attr)}
+                        aria-label={attr.status === 'published' ? td('Move to draft') : td('Publish')}
+                        className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink"
+                      >
+                        {attr.status === 'published' ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => openEditForm(attr)}
-                    aria-label={td('Edit')}
-                    className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink"
+                    aria-label={isBuiltIn ? td('Edit & Save') : td('Edit')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium ${
+                      isBuiltIn
+                        ? 'border-accent/50 bg-accent-soft text-accent-text hover:bg-accent hover:text-white'
+                        : 'border-line text-ink-muted hover:bg-surface-muted hover:text-ink'
+                    }`}
                   >
                     <Pencil className="h-3.5 w-3.5" />
+                    <span>{isBuiltIn ? td('Edit & Save') : td('Edit')}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(attr)}
-                    aria-label={td('Delete')}
-                    className="rounded-lg border border-line p-2 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {!isBuiltIn && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(attr)}
+                      aria-label={td('Delete')}
+                      className="rounded-lg border border-line p-2 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </div>

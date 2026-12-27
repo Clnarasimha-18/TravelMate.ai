@@ -1637,16 +1637,30 @@ export function AdminPage() {
                 <ul className="max-h-[600px] divide-y divide-line overflow-y-auto">
                   {filteredDestinations.slice(0, 80).map((dest) => {
                     const st = dest.status ?? 'published';
-                    const attrCount = attractionCountsByDest[dest.id] ?? 0;
+                    const savedCount = attractionCountsByDest[dest.id] ?? 0;
+                    const builtInNames = new Set((dest.attractions ?? []).map((n) => n.toLowerCase().trim()).filter(Boolean));
+                    const attrCount = Math.max(savedCount, builtInNames.size);
                     return (
                       <li key={dest.id} className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <Link
-                              to={`/destinations/${dest.slug}`}
-                              className="truncate font-display text-sm font-semibold text-ink hover:text-accent-text"
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedAttrDestId(dest.id);
+                                setSection('manage-attractions');
+                              }}
+                              title={td('Click to view & edit all key attractions for this destination')}
+                              className="truncate text-left font-display text-sm font-semibold text-ink hover:text-accent-text hover:underline"
                             >
                               {dest.name}
+                            </button>
+                            <Link
+                              to={`/destinations/${dest.slug}`}
+                              title={td('Open public destination page')}
+                              className="text-[11px] text-ink-subtle hover:text-accent-text"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
                             </Link>
                             <span
                               className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
@@ -1659,7 +1673,7 @@ export function AdminPage() {
                             </span>
                             {attrCount > 0 && (
                               <span className="text-[11px] text-gold font-medium">
-                                {attrCount} {td('attractions')}
+                                {attrCount} {td('key attractions')}
                               </span>
                             )}
                           </div>
