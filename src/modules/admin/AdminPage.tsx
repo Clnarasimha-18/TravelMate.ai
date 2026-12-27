@@ -308,6 +308,15 @@ export function AdminPage() {
   // Image management quick editor
   const [imageEdits, setImageEdits] = useState<Record<string, string>>({});
   const [backupNotes, setBackupNotes] = useState<Record<string, { url: string; status: BackupStatus; attribution: string; license: string }>>({});
+  const [backupSaveStates, setBackupSaveStates] = useState<Record<string, 'saving' | 'saved' | 'error'>>({});
+  const [bulkSavingBackups, setBulkSavingBackups] = useState(false);
+  const backupAutoSaveTimersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    return () => {
+      Object.values(backupAutoSaveTimersRef.current).forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
 
   const mapsApiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
 
@@ -701,16 +710,19 @@ export function AdminPage() {
     entityId: string,
     entityName: string,
     originalUrl: string,
+    overrideDraft?: { url: string; status: BackupStatus; attribution: string; license: string },
+    silent = false,
   ) => {
     const key = `${entityType}:${entityId}`;
     const existing = backupByKey[key];
-    const draft = backupNotes[key];
+    const draft = overrideDraft ?? backupNotes[key];
     const backupUrl = (draft?.url ?? existing?.backupUrl ?? '').trim();
     const backupStatus: BackupStatus =
       draft?.status ?? existing?.backupStatus ?? inferBackupStatusFromUrl(originalUrl);
     const attribution = (draft?.attribution ?? existing?.attribution ?? '').trim();
     const license = (draft?.license ?? existing?.license ?? '').trim();
 
+    setBackupSaveStates((prev) => ({ ...prev, [key]: 'saving' }));
     const res = await saveImageBackupAdmin(
       {
         id: `${entityType}-${entityId}`,
@@ -732,10 +744,56 @@ export function AdminPage() {
         const filtered = prev.filter((b) => b.id !== res.saved!.id);
         return [res.saved!, ...filtered];
       });
-      setBanner({ type: 'ok', text: `${td('Backup record saved for')} "${entityName}".` });
+      setBackupSaveStates((prev) => ({ ...prev, [key]: 'saved' }));
+      if (!silent) {
+        setBanner({ type: 'ok', text: `${td('Backup record saved for')} "${entityName}".` });
+      }
     } else {
-      setBanner({ type: 'err', text: res.error ?? td('Could not save backup record.') });
+      setBackupSaveStates((prev) => ({ ...prev, [key]: 'error' }));
+      if (!silent) {
+        setBanner({ type: 'err', text: res.error ?? td('Could not save backup record.') });
+      }
     }
+  };
+
+  const scheduleBackupAutoSave = (
+    dest: Destination,
+    nextDraft: { url: string; status: BackupStatus; attribution: string; license: string },
+    immediate = false,
+  ) => {
+    const key = `destination:${dest.id}`;
+    setBackupNotes((prev) => ({ ...prev, [key]: nextDraft }));
+    setBackupSaveStates((prev) => ({ ...prev, [key]: 'saving' }));
+    const prevTimer = backupAutoSaveTimersRef.current[key];
+    if (prevTimer) window.clearTimeout(prevTimer);
+    if (immediate) {
+      void handleSaveBackupRecord('destination', dest.id, dest.name, dest.imageUrl ?? '', nextDraft, true);
+      return;
+    }
+    backupAutoSaveTimersRef.current[key] = window.setTimeout(() => {
+      void handleSaveBackupRecord('destination', dest.id, dest.name, dest.imageUrl ?? '', nextDraft, true);
+    }, 700);
+  };
+
+  const handleAutoSaveAllVisibleBackups = async () => {
+    setBulkSavingBackups(true);
+    const list = destinations.slice(0, 20);
+    let savedCount = 0;
+    for (const d of list) {
+      const key = `destination:${d.id}`;
+      const rec = backupByKey[key];
+      const draft = backupNotes[key];
+      const nextDraft = {
+        url: (draft?.url ?? rec?.backupUrl ?? '').trim(),
+        status: draft?.status ?? rec?.backupStatus ?? inferBackupStatusFromUrl(d.imageUrl),
+        attribution: (draft?.attribution ?? rec?.attribution ?? '').trim(),
+        license: (draft?.license ?? rec?.license ?? '').trim(),
+      };
+      await handleSaveBackupRecord('destination', d.id, d.name, d.imageUrl ?? '', nextDraft, true);
+      savedCount += 1;
+    }
+    setBulkSavingBackups(false);
+    setBanner({ type: 'ok', text: `${td('Auto-saved backup status for')} ${savedCount} ${td('destinations')}.` });
   };
 
   const handleRestoreBackupUrl = (dest: Destination, backupUrl: string) => {
@@ -1968,12 +2026,25 @@ export function AdminPage() {
               </div>
 
               <div className="rounded-xl border border-line bg-surface p-5">
-                <h2 className="font-display text-base font-semibold text-ink">
-                  {td('Track & restore image backups')}
-                </h2>
-                <p className="mt-1 text-xs text-ink-muted">
-                  {td('Record verified mirror URLs, attribution, and licensing per destination. Restore any backup URL with one click.')}
-                </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-ink">
+                      {td('Track & restore image backups')}
+                    </h2>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      {td('Auto-save is enabled: changing status saves immediately, and editing URL or attribution saves automatically after you pause typing.')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={bulkSavingBackups}
+                    onClick={() => void handleAutoSaveAllVisibleBackups()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+                  >
+                    {bulkSavingBackups ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                    <span>{bulkSavingBackups ? td('Auto-saving…') : td('Auto-save all visible')}</span>
+                  </button>
+                </div>
 
                 <div className="mt-4 space-y-3">
                   {destinations.slice(0, 20).map((d) => {
@@ -1983,22 +2054,45 @@ export function AdminPage() {
                     const currentStatus: BackupStatus =
                       draft?.status ?? rec?.backupStatus ?? inferBackupStatusFromUrl(d.imageUrl);
                     const currentBackupUrl = draft?.url ?? rec?.backupUrl ?? '';
+                    const currentAttribution = draft?.attribution ?? rec?.attribution ?? '';
+                    const currentLicense = draft?.license ?? rec?.license ?? '';
+                    const saveState = backupSaveStates[key];
                     return (
                       <div key={key} className="space-y-2 rounded-lg border border-line bg-canvas p-3.5 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-ink">{d.name}</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-ink">{d.name}</span>
+                            {saveState === 'saving' && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-600 dark:text-amber-300">
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                                {td('Saving…')}
+                              </span>
+                            )}
+                            {saveState === 'saved' && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                                <CheckCircle2 className="h-3 w-3" />
+                                {td('Auto-saved')}
+                              </span>
+                            )}
+                            {saveState === 'error' && (
+                              <span className="text-[10px] font-medium text-rose-600 dark:text-rose-400">
+                                {td('Save failed')}
+                              </span>
+                            )}
+                          </div>
                           <select
                             value={currentStatus}
                             onChange={(e) =>
-                              setBackupNotes((prev) => ({
-                                ...prev,
-                                [key]: {
+                              scheduleBackupAutoSave(
+                                d,
+                                {
                                   url: currentBackupUrl,
                                   status: e.target.value as BackupStatus,
-                                  attribution: draft?.attribution ?? rec?.attribution ?? '',
-                                  license: draft?.license ?? rec?.license ?? '',
+                                  attribution: currentAttribution,
+                                  license: currentLicense,
                                 },
-                              }))
+                                true,
+                              )
                             }
                             className="rounded border border-line bg-surface px-2 py-1 text-[11px] text-ink"
                           >
@@ -2014,32 +2108,26 @@ export function AdminPage() {
                             type="text"
                             value={currentBackupUrl}
                             onChange={(e) =>
-                              setBackupNotes((prev) => ({
-                                ...prev,
-                                [key]: {
-                                  url: e.target.value,
-                                  status: currentStatus,
-                                  attribution: draft?.attribution ?? rec?.attribution ?? '',
-                                  license: draft?.license ?? rec?.license ?? '',
-                                },
-                              }))
+                              scheduleBackupAutoSave(d, {
+                                url: e.target.value,
+                                status: currentStatus,
+                                attribution: currentAttribution,
+                                license: currentLicense,
+                              })
                             }
                             placeholder={td('Backup URL (https:// or /...)')}
                             className="rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
                           />
                           <input
                             type="text"
-                            value={draft?.attribution ?? rec?.attribution ?? ''}
+                            value={currentAttribution}
                             onChange={(e) =>
-                              setBackupNotes((prev) => ({
-                                ...prev,
-                                [key]: {
-                                  url: currentBackupUrl,
-                                  status: currentStatus,
-                                  attribution: e.target.value,
-                                  license: draft?.license ?? rec?.license ?? '',
-                                },
-                              }))
+                              scheduleBackupAutoSave(d, {
+                                url: currentBackupUrl,
+                                status: currentStatus,
+                                attribution: e.target.value,
+                                license: currentLicense,
+                              })
                             }
                             placeholder={td('Attribution / photographer')}
                             className="rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
