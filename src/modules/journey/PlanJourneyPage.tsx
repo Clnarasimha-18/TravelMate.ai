@@ -40,6 +40,7 @@ import {
   decodeJourneyShare,
   destinationToStop,
   encodeJourneyShare,
+  estimateJourneyBudget,
   findDestinationsAlongCorridor,
   findLongestDetourStop,
   formatDistanceKm,
@@ -47,6 +48,7 @@ import {
   moveStop,
   optimizeIntermediateStops,
   TRAVEL_MODE_LABELS,
+  type TripBudgetTier,
 } from './journeyLogic';
 import { exportJourneyToPdf } from './journeyPdf';
 
@@ -139,7 +141,9 @@ export function PlanJourneyPage() {
   const [daysCount, setDaysCount] = useState(4);
   const [travellers, setTravellers] = useState(4);
   const [travelMode, setTravelMode] = useState<JourneyTravelMode>('CAR');
-  const [totalBudgetInr, setTotalBudgetInr] = useState(28000);
+  const [budgetTier, setBudgetTier] = useState<TripBudgetTier>('budget');
+  const [roundTrip, setRoundTrip] = useState(false);
+  const [customBudgetOverride, setCustomBudgetOverride] = useState<number | null>(null);
   const [interests, setInterests] = useState<string[]>(['Temples', 'Historical Places']);
   const [notes, setNotes] = useState('');
   const [dayPlan, setDayPlan] = useState<JourneyDayPlan[]>([]);
@@ -147,6 +151,22 @@ export function PlanJourneyPage() {
 
   const [routeUpdate, setRouteUpdate] = useState<RouteComputationUpdate | null>(null);
   const [nearbyAnchor, setNearbyAnchor] = useState<JourneyStop | null>(null);
+
+  const estimatedBudget = useMemo(
+    () =>
+      estimateJourneyBudget({
+        distanceKm: routeUpdate?.totalDistanceKm ?? 0,
+        travelMode,
+        daysCount,
+        travellers,
+        tier: budgetTier,
+        roundTrip,
+        isStraightLine: routeUpdate?.routeSource !== 'google-routes',
+      }),
+    [routeUpdate?.totalDistanceKm, routeUpdate?.routeSource, travelMode, daysCount, travellers, budgetTier, roundTrip],
+  );
+
+  const totalBudgetInr = customBudgetOverride ?? estimatedBudget.totalInr;
 
   // Custom stop inline form
   const [showCustomForm, setShowCustomForm] = useState(false);
@@ -187,7 +207,7 @@ export function PlanJourneyPage() {
         setDaysCount(found.daysCount);
         setTravellers(found.travellers);
         setTravelMode(found.travelMode);
-        setTotalBudgetInr(found.totalBudgetInr);
+        setCustomBudgetOverride(found.totalBudgetInr > 0 ? found.totalBudgetInr : null);
         setInterests(found.interests);
         setNotes(found.notes);
         setDayPlan(found.dayPlan ?? []);
@@ -241,7 +261,7 @@ export function PlanJourneyPage() {
         setTravelMode(decoded.mode);
         setDaysCount(decoded.days);
         setTravellers(decoded.travellers);
-        setTotalBudgetInr(decoded.budget);
+        setCustomBudgetOverride(decoded.budget > 0 ? decoded.budget : null);
         showToast(td('Shared journey loaded. Save it to keep a copy in My Journeys.'));
       }
       return;
@@ -708,16 +728,69 @@ export function PlanJourneyPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-ink-muted">{td('Total budget (INR)')}</label>
+                <div className="mb-1 flex items-center justify-between gap-1">
+                  <label className="text-xs font-medium text-ink-muted">{td('Budget (INR)')}</label>
+                  {customBudgetOverride !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomBudgetOverride(null)}
+                      className="text-[10px] font-medium text-accent-text hover:underline"
+                    >
+                      {td('Use est.')}
+                    </button>
+                  )}
+                </div>
                 <input
                   type="number"
                   min={0}
-                  step={1000}
+                  step={500}
                   value={totalBudgetInr}
-                  onChange={(e) => setTotalBudgetInr(Math.max(0, Number(e.target.value) || 0))}
+                  onChange={(e) => {
+                    const val = Math.max(0, Number(e.target.value) || 0);
+                    setCustomBudgetOverride(val);
+                  }}
                   className="w-full rounded-lg border border-line bg-canvas px-2.5 py-2 text-xs text-ink tabular-nums"
                 />
               </div>
+            </div>
+
+            {/* Budget Tier & One-way / Round-trip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2">
+              <div className="flex items-center gap-1" role="group" aria-label={td('Budget style')}>
+                {([
+                  { id: 'budget', label: 'Budget' },
+                  { id: 'mid', label: 'Mid-Range' },
+                  { id: 'luxury', label: 'Luxury' },
+                ] as const).map((tierOpt) => (
+                  <button
+                    key={tierOpt.id}
+                    type="button"
+                    onClick={() => {
+                      setBudgetTier(tierOpt.id);
+                      setCustomBudgetOverride(null);
+                    }}
+                    className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                      budgetTier === tierOpt.id
+                        ? 'bg-accent text-white'
+                        : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+                    }`}
+                  >
+                    {td(tierOpt.label)}
+                  </button>
+                ))}
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-ink-muted">
+                <input
+                  type="checkbox"
+                  checked={roundTrip}
+                  onChange={(e) => {
+                    setRoundTrip(e.target.checked);
+                    setCustomBudgetOverride(null);
+                  }}
+                  className="h-3.5 w-3.5 rounded border-line text-accent focus:ring-accent"
+                />
+                <span>{td('Round trip')}</span>
+              </label>
             </div>
 
             {/* Interests */}
@@ -1051,14 +1124,57 @@ export function PlanJourneyPage() {
                 <div className="text-[10px] text-ink-subtle">{formatNumber(travellers)} {td('traveller(s)')}</div>
               </div>
               <div>
-                <div className="text-[11px] font-medium text-ink-subtle">{td('Budget Target')}</div>
+                <div className="text-[11px] font-medium text-ink-subtle">
+                  {customBudgetOverride !== null ? td('Custom Budget') : td('Estimated Budget')}
+                </div>
                 <div className="mt-0.5 font-display text-lg font-bold text-ink tabular-nums">
                   {formatCurrencyInr(totalBudgetInr)}
                 </div>
                 <div className="text-[10px] text-ink-subtle">
-                  ~{formatCurrencyInr(Math.round(totalBudgetInr / Math.max(daysCount, 1)))}/{td('day')}
+                  ~{formatCurrencyInr(Math.round(totalBudgetInr / Math.max(travellers, 1)))}/{td('person')} · ~{formatCurrencyInr(Math.round(totalBudgetInr / Math.max(daysCount, 1)))}/{td('day')}
                 </div>
               </div>
+            </div>
+
+            {/* Realistic India Cost Breakdown */}
+            <div className="mt-4 rounded-lg border border-line bg-canvas p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                  {td('Estimated trip cost breakdown')} ({td(budgetTier === 'mid' ? 'Mid-Range' : budgetTier === 'luxury' ? 'Luxury' : 'Budget')} · {roundTrip ? td('Round trip') : td('One-way')})
+                </div>
+                <span className="font-mono text-[10px] text-ink-subtle">
+                  {formatKm(estimatedBudget.distanceUsedKm)} {routeUpdate?.routeSource !== 'google-routes' ? `(${td('est. road')})` : ''}
+                </span>
+              </div>
+              <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
+                <div className="rounded-md bg-surface px-2.5 py-2 border border-line/70">
+                  <div className="text-[10px] text-ink-subtle">{td('Transport')}</div>
+                  <div className="mt-0.5 font-semibold text-ink tabular-nums">{formatCurrencyInr(estimatedBudget.transportInr)}</div>
+                  <div className="text-[10px] text-ink-subtle">{estimatedBudget.transportRateLabel}</div>
+                </div>
+                <div className="rounded-md bg-surface px-2.5 py-2 border border-line/70">
+                  <div className="text-[10px] text-ink-subtle">{td('Stay')}</div>
+                  <div className="mt-0.5 font-semibold text-ink tabular-nums">{formatCurrencyInr(estimatedBudget.stayInr)}</div>
+                  <div className="text-[10px] text-ink-subtle">
+                    {estimatedBudget.nights > 0
+                      ? `${estimatedBudget.nights} ${td(estimatedBudget.nights === 1 ? 'night' : 'nights')} × ${estimatedBudget.rooms} ${td(estimatedBudget.rooms === 1 ? 'room' : 'rooms')}`
+                      : td('Same-day trip')}
+                  </div>
+                </div>
+                <div className="rounded-md bg-surface px-2.5 py-2 border border-line/70">
+                  <div className="text-[10px] text-ink-subtle">{td('Food')}</div>
+                  <div className="mt-0.5 font-semibold text-ink tabular-nums">{formatCurrencyInr(estimatedBudget.foodInr)}</div>
+                  <div className="text-[10px] text-ink-subtle">{daysCount}d × {travellers} {td('pax')}</div>
+                </div>
+                <div className="rounded-md bg-surface px-2.5 py-2 border border-line/70">
+                  <div className="text-[10px] text-ink-subtle">{td('Local & entry')}</div>
+                  <div className="mt-0.5 font-semibold text-ink tabular-nums">{formatCurrencyInr(estimatedBudget.localInr)}</div>
+                  <div className="text-[10px] text-ink-subtle">{td('Autos, tickets & buffer')}</div>
+                </div>
+              </div>
+              <p className="mt-2 text-[10px] text-ink-subtle">
+                {td('Estimated using typical 2025–2026 India averages (petrol ₹95–102/L, bus ₹1.4–3/km, train ₹0.6–2.6/km, hotels ₹1.1k–10.5k/room/night). Actual fares vary by season and booking.')}
+              </p>
             </div>
 
             {/* Segment Distances */}

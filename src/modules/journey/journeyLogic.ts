@@ -299,6 +299,138 @@ export function decodeJourneyShare(encoded: string): SharedJourneyPayload | null
   }
 }
 
+export type TripBudgetTier = 'budget' | 'mid' | 'luxury';
+
+export interface JourneyBudgetEstimateInput {
+  distanceKm: number;
+  travelMode: JourneyTravelMode;
+  daysCount: number;
+  travellers: number;
+  tier: TripBudgetTier;
+  roundTrip?: boolean;
+  isStraightLine?: boolean;
+}
+
+export interface JourneyBudgetBreakdown {
+  transportInr: number;
+  stayInr: number;
+  foodInr: number;
+  localInr: number;
+  totalInr: number;
+  perPersonInr: number;
+  perDayInr: number;
+  nights: number;
+  rooms: number;
+  vehicles: number;
+  distanceUsedKm: number;
+  transportRateLabel: string;
+}
+
+const STAY_RATE_PER_ROOM_NIGHT: Record<TripBudgetTier, number> = {
+  budget: 1100, // hostel / guesthouse / budget lodge (typical India 2025-2026)
+  mid: 3000, // clean 3-star AC hotel / boutique homestay
+  luxury: 10500, // heritage / 5-star hotel
+};
+
+const FOOD_RATE_PER_PERSON_DAY: Record<TripBudgetTier, number> = {
+  budget: 450, // local thalis, dhabas, street food
+  mid: 1100, // casual restaurants + breakfast & cafes
+  luxury: 2800, // upscale / hotel dining
+};
+
+const LOCAL_BUFFER_PER_PERSON_DAY: Record<TripBudgetTier, number> = {
+  budget: 200, // autos / metro / standard entry fees
+  mid: 450, // app cabs / monuments / activities
+  luxury: 1000, // private local transfers / guided visits
+};
+
+function roundToNearest10(amount: number): number {
+  return Math.max(0, Math.round(amount / 10) * 10);
+}
+
+/**
+ * Estimates realistic India trip cost in INR based on typical 2025-2026 market rates:
+ * - Own car fuel + tolls: ~₹9/km per car (4 travellers/car; petrol ₹95-102/L)
+ * - Bike fuel: ~₹3/km per bike (2 travellers/bike)
+ * - Bus: ~₹1.8/km per person (ordinary ₹1-1.5/km, AC Volvo ₹2-3/km)
+ * - Train: ~₹1.2/km per person (Sleeper ₹0.4-0.6/km, 3AC/2AC ₹1.2-2/km)
+ * - Stay: Budget ₹1,100 | Mid ₹3,000 | Luxury ₹10,500 per room/night (2 per room)
+ * - Food: Budget ₹450 | Mid ₹1,100 | Luxury ₹2,800 per person/day
+ * - Local & entry buffer: Budget ₹200 | Mid ₹450 | Luxury ₹1,000 per person/day
+ */
+export function estimateJourneyBudget(input: JourneyBudgetEstimateInput): JourneyBudgetBreakdown {
+  const safeDays = Math.max(1, Math.floor(input.daysCount || 1));
+  const safeTravellers = Math.max(1, Math.floor(input.travellers || 1));
+  const baseDistance = Number.isFinite(input.distanceKm) && input.distanceKm > 0 ? input.distanceKm : 0;
+  // Straight-line distances slightly understate real highway distance; apply modest 1.18x factor
+  const adjustedOneWay = input.isStraightLine ? baseDistance * 1.18 : baseDistance;
+  const distanceUsedKm = Math.round(adjustedOneWay * (input.roundTrip ? 2 : 1));
+  const nights = Math.max(0, safeDays - 1);
+  const rooms = nights > 0 ? Math.ceil(safeTravellers / 2) : 0;
+
+  let transportRaw = 0;
+  let vehicles = 0;
+  let transportRateLabel = '₹0/km';
+
+  switch (input.travelMode) {
+    case 'CAR': {
+      vehicles = Math.ceil(safeTravellers / 4);
+      const ratePerKm = input.tier === 'luxury' ? 14 : 9;
+      transportRaw = distanceUsedKm * ratePerKm * vehicles;
+      transportRateLabel = `₹${ratePerKm}/km × ${vehicles} ${vehicles === 1 ? 'car' : 'cars'}`;
+      break;
+    }
+    case 'BIKE': {
+      vehicles = Math.ceil(safeTravellers / 2);
+      transportRaw = distanceUsedKm * 3 * vehicles;
+      transportRateLabel = `₹3/km × ${vehicles} ${vehicles === 1 ? 'bike' : 'bikes'}`;
+      break;
+    }
+    case 'BUS': {
+      const rate = input.tier === 'budget' ? 1.4 : input.tier === 'mid' ? 2.2 : 3.0;
+      transportRaw = distanceUsedKm * rate * safeTravellers;
+      transportRateLabel = `₹${rate.toFixed(1)}/km × ${safeTravellers}`;
+      break;
+    }
+    case 'TRAIN': {
+      const rate = input.tier === 'budget' ? 0.6 : input.tier === 'mid' ? 1.4 : 2.6;
+      transportRaw = distanceUsedKm * rate * safeTravellers;
+      transportRateLabel = `₹${rate.toFixed(1)}/km × ${safeTravellers}`;
+      break;
+    }
+    case 'WALKING':
+    default:
+      transportRaw = 0;
+      transportRateLabel = '₹0/km (walking)';
+      break;
+  }
+
+  const stayRaw = nights * rooms * STAY_RATE_PER_ROOM_NIGHT[input.tier];
+  const foodRaw = safeDays * safeTravellers * FOOD_RATE_PER_PERSON_DAY[input.tier];
+  const localRaw = safeDays * safeTravellers * LOCAL_BUFFER_PER_PERSON_DAY[input.tier];
+
+  const transportInr = roundToNearest10(transportRaw);
+  const stayInr = roundToNearest10(stayRaw);
+  const foodInr = roundToNearest10(foodRaw);
+  const localInr = roundToNearest10(localRaw);
+  const totalInr = transportInr + stayInr + foodInr + localInr;
+
+  return {
+    transportInr,
+    stayInr,
+    foodInr,
+    localInr,
+    totalInr,
+    perPersonInr: Math.round(totalInr / safeTravellers),
+    perDayInr: Math.round(totalInr / safeDays),
+    nights,
+    rooms,
+    vehicles,
+    distanceUsedKm,
+    transportRateLabel,
+  };
+}
+
 export function buildDefaultDayPlan(
   journeyStops: JourneyStop[],
   daysCount: number,

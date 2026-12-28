@@ -11,6 +11,8 @@ import {
   formatWhatsAppSuggestionMessage,
   generateSuggestionRefId,
   isSafeExternalHttpsUrl,
+  extractPlaceNameFromGoogleMapsUrl,
+  inferCategoryFromPlaceText,
   parseCoordsFromGoogleMapsUrl,
   SUBMISSION_CONFIRMATION_MESSAGE,
 } from './placeSuggestionsLogic';
@@ -343,6 +345,22 @@ test('parseCoordsFromGoogleMapsUrl extracts valid coordinates from common link f
   );
   assert.equal(parseCoordsFromGoogleMapsUrl('https://maps.google.com/?q=200,78.4867'), null);
   assert.equal(parseCoordsFromGoogleMapsUrl('not a link'), null);
+});
+
+test('extractPlaceNameFromGoogleMapsUrl and inferCategoryFromPlaceText parse map links accurately', () => {
+  assert.equal(
+    extractPlaceNameFromGoogleMapsUrl('https://www.google.com/maps/place/Lepakshi+Veerabhadra+Temple/@13.8031,77.6097,17z'),
+    'Lepakshi Veerabhadra Temple',
+  );
+  assert.equal(
+    extractPlaceNameFromGoogleMapsUrl('https://maps.google.com/?q=Gandikota+Fort,+Andhra+Pradesh'),
+    'Gandikota Fort',
+  );
+  assert.equal(extractPlaceNameFromGoogleMapsUrl('https://maps.google.com/?q=16.2564,80.2647'), '');
+  assert.equal(inferCategoryFromPlaceText('Lepakshi Veerabhadra Temple'), 'temples-spiritual');
+  assert.equal(inferCategoryFromPlaceText('Gandikota Fort'), 'forts-palaces');
+  assert.equal(inferCategoryFromPlaceText('Bogatha Waterfall'), 'waterfalls');
+  assert.equal(inferCategoryFromPlaceText('Radhanagar Beach'), 'beaches-islands');
 });
 
 test('formatWhatsAppSuggestionMessage formats clean plain-text alert with attractions and safe map link', () => {

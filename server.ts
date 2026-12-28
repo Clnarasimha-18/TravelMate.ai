@@ -1274,6 +1274,158 @@ export function createApiApp() {
     }
   });
 
+  // Safe Google Maps / OpenStreetMap link resolver (handles maps.app.goo.gl short links)
+  const ALLOWED_MAP_LINK_HOSTS = new Set([
+    'maps.app.goo.gl',
+    'goo.gl',
+    'google.com',
+    'www.google.com',
+    'maps.google.com',
+    'google.co.in',
+    'www.google.co.in',
+    'maps.google.co.in',
+    'openstreetmap.org',
+    'www.openstreetmap.org',
+  ]);
+  const resolveMapLinkSchema = z.object({
+    url: z.string().trim().min(10).max(1000),
+  });
+  const resolveMapLinkCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      payload: {
+        resolvedUrl: string;
+        latitude: number | null;
+        longitude: number | null;
+        placeName: string;
+      };
+    }
+  >();
+
+  function extractCoordsFromMapUrl(rawUrl: string): { latitude: number; longitude: number } | null {
+    const patterns = [
+      /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+      /[?&](?:q|query|ll)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+      /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+      /#map=\d+\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)/,
+    ];
+    for (const re of patterns) {
+      const m = rawUrl.match(re);
+      if (!m) continue;
+      const lat = Number(m[1]);
+      const lng = Number(m[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        return { latitude: Number(lat.toFixed(6)), longitude: Number(lng.toFixed(6)) };
+      }
+    }
+    try {
+      const u = new URL(rawUrl);
+      const mlat = Number(u.searchParams.get('mlat'));
+      const mlon = Number(u.searchParams.get('mlon'));
+      if (Number.isFinite(mlat) && Number.isFinite(mlon) && mlat >= -90 && mlat <= 90 && mlon >= -180 && mlon <= 180) {
+        return { latitude: Number(mlat.toFixed(6)), longitude: Number(mlon.toFixed(6)) };
+      }
+    } catch {
+      // Ignore malformed URL
+    }
+    return null;
+  }
+
+  function extractNameFromMapUrl(rawUrl: string): string {
+    const placeMatch = rawUrl.match(/\/maps\/place\/([^/@?#]+)/i);
+    if (placeMatch?.[1]) {
+      try {
+        const decoded = decodeURIComponent(placeMatch[1].replace(/\+/g, ' ')).trim();
+        const cleaned = decoded.split(',')[0]?.trim() ?? '';
+        if (cleaned.length >= 2 && !/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(decoded)) {
+          return cleaned.slice(0, 120);
+        }
+      } catch {
+        // Ignore malformed encoding
+      }
+    }
+    try {
+      const u = new URL(rawUrl);
+      const q = (u.searchParams.get('q') || u.searchParams.get('query') || '').trim();
+      if (q && !/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(q)) {
+        return (q.split(',')[0] ?? q).trim().slice(0, 120);
+      }
+    } catch {
+      // Ignore
+    }
+    return '';
+  }
+
+  app.get('/api/resolve-map-link', async (req: Request, res: Response) => {
+    const parsed = resolveMapLinkSchema.safeParse(req.query);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Paste a valid Google Maps link.' });
+    }
+    const rawUrl = parsed.data.url;
+    let currentUrl: URL;
+    try {
+      currentUrl = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ error: 'Invalid map URL.' });
+    }
+    if (currentUrl.protocol !== 'https:' || !ALLOWED_MAP_LINK_HOSTS.has(currentUrl.hostname.toLowerCase())) {
+      return res.status(400).json({ error: 'Only https:// Google Maps or OpenStreetMap links are supported.' });
+    }
+
+    const hit = resolveMapLinkCache.get(rawUrl);
+    if (hit && hit.expiresAt > Date.now()) {
+      return res.json(hit.payload);
+    }
+
+    let resolvedUrl = currentUrl.toString();
+    let coords = extractCoordsFromMapUrl(resolvedUrl);
+    let placeName = extractNameFromMapUrl(resolvedUrl);
+
+    // Only follow redirects for short/redirect links when coords or name are missing
+    if ((!coords || !placeName) && (currentUrl.hostname.toLowerCase() === 'maps.app.goo.gl' || currentUrl.hostname.toLowerCase() === 'goo.gl')) {
+      for (let hop = 0; hop < 5; hop += 1) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        try {
+          const resp = await fetch(resolvedUrl, {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: { 'User-Agent': 'TravelMateAI/1.0 (map-link-resolver)' },
+          });
+          const loc = resp.headers.get('location');
+          if (!loc || resp.status < 300 || resp.status >= 400) break;
+          const next = new URL(loc, resolvedUrl);
+          if (next.protocol !== 'https:' || !ALLOWED_MAP_LINK_HOSTS.has(next.hostname.toLowerCase())) {
+            break;
+          }
+          resolvedUrl = next.toString();
+          coords = extractCoordsFromMapUrl(resolvedUrl) ?? coords;
+          placeName = extractNameFromMapUrl(resolvedUrl) || placeName;
+          if (coords && placeName) break;
+        } catch {
+          break;
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+    }
+
+    const payload = {
+      resolvedUrl,
+      latitude: coords?.latitude ?? null,
+      longitude: coords?.longitude ?? null,
+      placeName,
+    };
+    resolveMapLinkCache.set(rawUrl, { expiresAt: Date.now() + 1000 * 60 * 60 * 6, payload });
+    if (resolveMapLinkCache.size > 400) {
+      const oldest = resolveMapLinkCache.keys().next().value;
+      if (oldest) resolveMapLinkCache.delete(oldest);
+    }
+    return res.json(payload);
+  });
+
   // Free global place autocomplete powered by OpenStreetMap Photon (no API key required)
   const placeSearchCache = new Map<
     string,

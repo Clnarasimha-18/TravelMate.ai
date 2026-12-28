@@ -8,6 +8,7 @@ import {
   Clock,
   Copy,
   Image as ImageIcon,
+  Link2,
   Loader2,
   LocateFixed,
   MapPin,
@@ -26,7 +27,9 @@ import { useAppState } from '../auth/AuthContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { LocationPickerMap, type PickedLocation } from '../admin/LocationPickerMap';
 import {
+  extractPlaceNameFromGoogleMapsUrl,
   haversineDistanceKm,
+  inferCategoryFromPlaceText,
   isSafeExternalHttpsUrl,
   parseCoordsFromGoogleMapsUrl,
   SUBMISSION_CONFIRMATION_MESSAGE,
@@ -142,6 +145,11 @@ export function SuggestPlaceModal({
   const [locating, setLocating] = useState(false);
   const [locationFeedback, setLocationFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [coordsExtracted, setCoordsExtracted] = useState(false);
+  const [autoFillingLink, setAutoFillingLink] = useState(false);
+  const [autoFillPhotoLoading, setAutoFillPhotoLoading] = useState(false);
+  const [autoPhotoSource, setAutoPhotoSource] = useState<string>('');
+  const [linkStatus, setLinkStatus] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null);
+  const lastAutoFilledUrlRef = useRef<string>('');
 
   const [copied, setCopied] = useState(false);
   const [imgPreviewFailed, setImgPreviewFailed] = useState(false);
@@ -158,6 +166,11 @@ export function SuggestPlaceModal({
     setLocating(false);
     setLocationFeedback(null);
     setCoordsExtracted(false);
+    setAutoFillingLink(false);
+    setAutoFillPhotoLoading(false);
+    setAutoPhotoSource('');
+    setLinkStatus(null);
+    lastAutoFilledUrlRef.current = '';
     setSubmittedAttractionsCount(0);
     setWhatsappSent(null);
     setError(null);
@@ -247,8 +260,239 @@ export function SuggestPlaceModal({
     );
   };
 
+  const fetchPlaceInfoAndPhoto = async (
+    name: string,
+    city: string,
+    state: string,
+    options?: { overwriteDescription?: boolean; overwritePhoto?: boolean; silentIfEmpty?: boolean },
+  ): Promise<{ foundPhoto: boolean; foundDescription: boolean }> => {
+    const cleanName = name.trim();
+    if (cleanName.length < 2) return { foundPhoto: false, foundDescription: false };
+    setAutoFillPhotoLoading(true);
+    try {
+      const qs = new URLSearchParams({ name: cleanName, city: city.trim(), state: state.trim() });
+      const resp = await fetch(`/api/place-info?${qs.toString()}`);
+      let imageUrl: string | null = null;
+      let attribution: string | null = null;
+      let shortDescription: string | null = null;
+      let title: string | null = null;
+
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          title?: string | null;
+          shortDescription?: string | null;
+          imageUrl?: string | null;
+          attribution?: string | null;
+        };
+        title = data.title ?? null;
+        shortDescription = data.shortDescription ?? null;
+        imageUrl = data.imageUrl ?? null;
+        attribution = data.attribution ?? null;
+      }
+
+      if (!imageUrl) {
+        const photoResp = await fetch(`/api/destination-photo?${qs.toString()}`);
+        if (photoResp.ok) {
+          const pData = (await photoResp.json()) as { imageUrl?: string | null; attribution?: string | null };
+          imageUrl = pData.imageUrl ?? null;
+          attribution = pData.attribution ?? null;
+        }
+      }
+
+      let foundPhoto = false;
+      let foundDescription = false;
+
+      setForm((prev) => {
+        const nextName = prev.placeName.trim() || title || cleanName;
+        const guessedCat = inferCategoryFromPlaceText(nextName, shortDescription ?? prev.description);
+        const nextCategory = prev.category === 'hidden-gems' && guessedCat ? guessedCat : prev.category;
+        const nextDesc =
+          (options?.overwriteDescription || !prev.description.trim()) && shortDescription
+            ? shortDescription
+            : prev.description;
+        if (nextDesc !== prev.description) foundDescription = true;
+        const shouldSetPhoto =
+          Boolean(imageUrl) &&
+          isSafeExternalHttpsUrl(imageUrl) &&
+          (options?.overwritePhoto || !prev.submittedImageReference.trim());
+        if (shouldSetPhoto) foundPhoto = true;
+
+        return {
+          ...prev,
+          placeName: nextName,
+          category: nextCategory,
+          description: nextDesc,
+          submittedImageReference: shouldSetPhoto && imageUrl ? imageUrl : prev.submittedImageReference,
+        };
+      });
+
+      if (imageUrl && foundPhoto) {
+        setImgPreviewFailed(false);
+        setAutoPhotoSource(attribution ? `Wikimedia / Wikipedia · ${attribution}` : 'Wikimedia / Wikipedia');
+      } else if (!options?.silentIfEmpty && !imageUrl) {
+        setLinkStatus({
+          type: 'info',
+          text: td('No free public HD photo found for this exact name yet — you can paste a direct https:// photo URL below.'),
+        });
+      }
+
+      return { foundPhoto, foundDescription };
+    } catch {
+      if (!options?.silentIfEmpty) {
+        setLinkStatus({ type: 'err', text: td('Could not reach photo lookup right now.') });
+      }
+      return { foundPhoto: false, foundDescription: false };
+    } finally {
+      setAutoFillPhotoLoading(false);
+    }
+  };
+
+  const handleAutoFillFromMapLink = async (rawInput?: string) => {
+    const raw = (rawInput ?? form.mapLink).trim();
+    if (!raw) {
+      setLinkStatus({
+        type: 'err',
+        text: td('Paste a Google Maps link (e.g. maps.app.goo.gl/... or google.com/maps/place/...) or coordinates like 14.8154, 78.2856.'),
+      });
+      return;
+    }
+
+    setAutoFillingLink(true);
+    setLinkStatus({ type: 'info', text: td('Reading map link and auto-filling place details & HD photo...') });
+    lastAutoFilledUrlRef.current = raw;
+
+    let lat: number | null = null;
+    let lng: number | null = null;
+    let urlPlaceName = '';
+    let resolvedUrl = raw;
+
+    // 1. Check plain "lat, lng"
+    const plainMatch = raw.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (plainMatch) {
+      const pLat = Number(plainMatch[1]);
+      const pLng = Number(plainMatch[2]);
+      if (Number.isFinite(pLat) && Number.isFinite(pLng) && pLat >= -90 && pLat <= 90 && pLng >= -180 && pLng <= 180) {
+        lat = Number(pLat.toFixed(6));
+        lng = Number(pLng.toFixed(6));
+      }
+    } else {
+      // 2. Parse client-side first
+      const localCoords = parseCoordsFromGoogleMapsUrl(raw);
+      lat = localCoords?.latitude ?? null;
+      lng = localCoords?.longitude ?? null;
+      urlPlaceName = extractPlaceNameFromGoogleMapsUrl(raw);
+
+      // 3. Expand shortened/redirect links via free server endpoint
+      if ((!lat || !lng || !urlPlaceName) && raw.startsWith('https://')) {
+        try {
+          const resolveResp = await fetch(`/api/resolve-map-link?url=${encodeURIComponent(raw)}`);
+          if (resolveResp.ok) {
+            const resolved = (await resolveResp.json()) as {
+              resolvedUrl?: string;
+              latitude?: number | null;
+              longitude?: number | null;
+              placeName?: string;
+            };
+            resolvedUrl = resolved.resolvedUrl || resolvedUrl;
+            if (typeof resolved.latitude === 'number' && typeof resolved.longitude === 'number') {
+              lat = resolved.latitude;
+              lng = resolved.longitude;
+            }
+            if (resolved.placeName) {
+              urlPlaceName = resolved.placeName;
+            }
+          }
+        } catch {
+          // Continue with whatever we extracted client-side
+        }
+      }
+    }
+
+    if (lat === null || lng === null) {
+      setAutoFillingLink(false);
+      setLinkStatus({
+        type: 'err',
+        text: td('Could not extract coordinates from that link. Try a full Google Maps URL or "14.8154, 78.2856".'),
+      });
+      return;
+    }
+
+    setCoordsExtracted(true);
+    let resolvedCity = '';
+    let resolvedDistrict = '';
+    let resolvedState = '';
+    let resolvedCountry = 'India';
+    let resolvedAddress = '';
+
+    // 4. Free reverse geocode via OpenStreetMap Nominatim
+    try {
+      const geoResp = await fetch(`/api/reverse-geocode?lat=${encodeURIComponent(String(lat))}&lng=${encodeURIComponent(String(lng))}`);
+      if (geoResp.ok) {
+        const geo = (await geoResp.json()) as {
+          city?: string;
+          district?: string;
+          state?: string;
+          country?: string;
+          locationName?: string;
+        };
+        resolvedCity = geo.city || '';
+        resolvedDistrict = geo.district || geo.city || '';
+        resolvedState = geo.state || '';
+        resolvedCountry = geo.country || 'India';
+        resolvedAddress = geo.locationName || '';
+      }
+    } catch {
+      // Keep coords even if reverse-geocode times out
+    }
+
+    const finalName = urlPlaceName || resolvedCity || form.placeName.trim();
+    const guessedCategory = inferCategoryFromPlaceText(finalName);
+
+    setForm((prev) => ({
+      ...prev,
+      mapLink: resolvedUrl.startsWith('https://')
+        ? resolvedUrl
+        : `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`,
+      placeName: urlPlaceName || prev.placeName || resolvedCity,
+      city: resolvedCity || prev.city,
+      district: resolvedDistrict || resolvedCity || prev.district,
+      state: resolvedState || prev.state,
+      country: resolvedCountry || prev.country || 'India',
+      locationName:
+        resolvedAddress ||
+        [finalName, resolvedCity, resolvedState, resolvedCountry].filter(Boolean).join(', ') ||
+        prev.locationName,
+      category: prev.category === 'hidden-gems' && guessedCategory ? guessedCategory : prev.category,
+      latitude: lat!,
+      longitude: lng!,
+    }));
+
+    // 5. Auto-fetch real Wikipedia description + HD photo from free Wikimedia / Wikipedia sources
+    let photoFound = false;
+    if (finalName.length >= 2) {
+      const infoRes = await fetchPlaceInfoAndPhoto(finalName, resolvedCity, resolvedState, {
+        overwritePhoto: true,
+        overwriteDescription: false,
+        silentIfEmpty: true,
+      });
+      photoFound = infoRes.foundPhoto;
+    }
+
+    setAutoFillingLink(false);
+    const placeSummary = [finalName || null, resolvedCity && resolvedCity !== finalName ? resolvedCity : null, resolvedState || null]
+      .filter(Boolean)
+      .join(', ');
+    setLinkStatus({
+      type: 'ok',
+      text: photoFound
+        ? `${td('Auto-filled details & HD photo for')} ${placeSummary || `${lat.toFixed(4)}, ${lng.toFixed(4)}`}`
+        : `${td('Auto-filled location details for')} ${placeSummary || `${lat.toFixed(4)}, ${lng.toFixed(4)}`}. ${td('No free public photo matched yet — you can paste a photo link below.')}`,
+    });
+  };
+
   const handleLocationPicked = (picked: PickedLocation) => {
     setLocationFeedback(null);
+    const guessedCategory = inferCategoryFromPlaceText(picked.placeName);
     setForm((prev) => ({
       ...prev,
       placeName: prev.placeName.trim() ? prev.placeName : picked.placeName,
@@ -260,26 +504,38 @@ export function SuggestPlaceModal({
       district: picked.district || prev.district,
       state: picked.state || prev.state,
       country: picked.country || prev.country || 'India',
+      category: prev.category === 'hidden-gems' && guessedCategory ? guessedCategory : prev.category,
       latitude: picked.latitude,
       longitude: picked.longitude,
     }));
+
+    if (picked.placeName.trim().length >= 3) {
+      void fetchPlaceInfoAndPhoto(picked.placeName, picked.city, picked.state, {
+        overwritePhoto: false,
+        overwriteDescription: false,
+        silentIfEmpty: true,
+      });
+    }
   };
 
   const handleMapLinkChange = (nextUrl: string) => {
-    setForm((prev) => {
-      const parsed = parseCoordsFromGoogleMapsUrl(nextUrl);
-      if (parsed) {
-        setCoordsExtracted(true);
-        return {
-          ...prev,
-          mapLink: nextUrl,
-          latitude: parsed.latitude,
-          longitude: parsed.longitude,
-        };
-      }
-      setCoordsExtracted(false);
-      return { ...prev, mapLink: nextUrl };
-    });
+    const trimmed = nextUrl.trim();
+    const parsed = parseCoordsFromGoogleMapsUrl(trimmed);
+    setForm((prev) => ({
+      ...prev,
+      mapLink: nextUrl,
+      ...(parsed ? { latitude: parsed.latitude, longitude: parsed.longitude } : {}),
+    }));
+    if (parsed) setCoordsExtracted(true);
+    else setCoordsExtracted(false);
+
+    // Auto-trigger full reverse-geocode + photo lookup when a Google Maps link is pasted
+    const looksLikeMapLink =
+      /^https:\/\/(maps\.app\.goo\.gl|goo\.gl|www\.google\.|google\.|maps\.google\.)/i.test(trimmed) ||
+      /^\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*$/.test(trimmed);
+    if (looksLikeMapLink && trimmed !== lastAutoFilledUrlRef.current) {
+      void handleAutoFillFromMapLink(trimmed);
+    }
   };
 
   const handleCopyRefId = () => {
@@ -588,6 +844,9 @@ export function SuggestPlaceModal({
                     setWhatsappSent(null);
                     setLocationFeedback(null);
                     setCoordsExtracted(false);
+                    setLinkStatus(null);
+                    setAutoPhotoSource('');
+                    lastAutoFilledUrlRef.current = '';
                     setSubmittedRefId(null);
                     setError(null);
                   }}
@@ -629,10 +888,61 @@ export function SuggestPlaceModal({
                 </div>
               )}
 
+              {/* 1-Step Paste Google Maps Link -> Auto-fills details + HD photo */}
+              <div className="space-y-2 rounded-xl border border-accent/35 bg-accent-soft/40 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="sug-map-link-top" className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <Link2 className="h-3.5 w-3.5 text-accent" />
+                    <span>{td('Paste Google Maps link to auto-fill details & photo')}</span>
+                  </label>
+                  <span className="text-[10px] font-medium uppercase tracking-wide text-accent-text">
+                    {td('Auto-fill')}
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    id="sug-map-link-top"
+                    type="text"
+                    maxLength={500}
+                    value={form.mapLink}
+                    onChange={(e) => handleMapLinkChange(e.target.value)}
+                    placeholder={td('Paste maps.app.goo.gl/... or google.com/maps/place/... or lat, lng')}
+                    className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    data-testid="autofill-map-link-btn"
+                    disabled={autoFillingLink || !form.mapLink.trim()}
+                    onClick={() => void handleAutoFillFromMapLink()}
+                    className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+                  >
+                    {autoFillingLink ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    <span>{autoFillingLink ? td('Filling...') : td('Auto-fill')}</span>
+                  </button>
+                </div>
+                {linkStatus && (
+                  <p
+                    className={`text-[11px] font-medium ${
+                      linkStatus.type === 'ok'
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : linkStatus.type === 'err'
+                          ? 'text-rose-700 dark:text-rose-300'
+                          : 'text-ink-muted'
+                    }`}
+                  >
+                    {linkStatus.text}
+                  </p>
+                )}
+              </div>
+
               {/* Easy location picker: search any place, paste link, My GPS, or click map */}
               <div className="space-y-2">
                 <LocationPickerMap
-                  label="Easy search & pick location (auto-fills details)"
+                  label="Or search & pick location on map"
                   value={{
                     placeName: form.placeName,
                     city: form.city,
@@ -644,7 +954,7 @@ export function SuggestPlaceModal({
                   }}
                   catalog={destinations}
                   onChange={handleLocationPicked}
-                  heightClass="h-48"
+                  heightClass="h-44"
                 />
                 <p className="text-[11px] text-ink-muted">
                   {td('When you submit, the Admin receives a real-time notification to verify and publish this place on the website.')}
@@ -761,6 +1071,69 @@ export function SuggestPlaceModal({
                       ))}
                     </datalist>
                   </div>
+                </div>
+              </div>
+
+              {/* Auto-fetched HD Photo Preview + 1-click Find Photo */}
+              <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas/70 p-3.5 sm:flex-row sm:items-center">
+                {validImagePreview ? (
+                  <img
+                    src={form.submittedImageReference.trim()}
+                    alt={form.placeName || td('Auto-fetched place photograph')}
+                    referrerPolicy="no-referrer"
+                    onError={() => setImgPreviewFailed(true)}
+                    className="h-20 w-28 shrink-0 rounded-lg border border-line object-cover"
+                  />
+                ) : (
+                  <div className="flex h-20 w-28 shrink-0 items-center justify-center rounded-lg border border-dashed border-line bg-surface text-ink-subtle">
+                    {autoFillPhotoLoading ? (
+                      <Loader2 className="h-5 w-5 animate-spin text-accent" />
+                    ) : (
+                      <ImageIcon className="h-5 w-5" />
+                    )}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-ink">
+                      {td('Place photograph (auto-fetched)')}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={autoFillPhotoLoading || form.placeName.trim().length < 2}
+                      onClick={() =>
+                        void fetchPlaceInfoAndPhoto(form.placeName, form.city, form.state, {
+                          overwritePhoto: true,
+                          overwriteDescription: false,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent-soft px-2.5 py-1 text-[11px] font-semibold text-accent-text hover:bg-accent hover:text-white disabled:opacity-50"
+                    >
+                      {autoFillPhotoLoading ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      <span>{validImagePreview ? td('Refresh HD photo') : td('Find HD photo')}</span>
+                    </button>
+                  </div>
+                  <input
+                    type="url"
+                    maxLength={500}
+                    value={form.submittedImageReference}
+                    onChange={(e) => {
+                      setImgPreviewFailed(false);
+                      setAutoPhotoSource('');
+                      setForm({ ...form, submittedImageReference: e.target.value });
+                    }}
+                    placeholder={td('Auto-filled from Wikimedia/Wikipedia or paste https:// image URL')}
+                    className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
+                  />
+                  <p className="truncate text-[10px] text-ink-subtle">
+                    {validImagePreview
+                      ? autoPhotoSource || td('Photo preview loaded.')
+                      : td('Uses free public Wikipedia & Wikimedia Commons photos (no paid API key required).')}
+                  </p>
                 </div>
               </div>
 

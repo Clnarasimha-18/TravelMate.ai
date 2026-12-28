@@ -10,6 +10,7 @@ import {
   optimizeIntermediateStops,
   encodeJourneyShare,
   decodeJourneyShare,
+  estimateJourneyBudget,
 } from './journeyLogic';
 import type { JourneyStop, SavedJourney } from '../../types/domain';
 import { ALL_SEED_DESTINATIONS } from '../destinations/repository';
@@ -149,4 +150,50 @@ test('optimizeIntermediateStops shortens scrambled Hyderabad to Tirupati stop or
   assert.ok(result.afterKm < result.beforeKm);
   // Original array should remain untouched
   assert.equal(scrambled[0].id, 's-gand');
+});
+
+test('estimateJourneyBudget computes realistic INR estimates across modes and tiers', () => {
+  const soloTrainBudget = estimateJourneyBudget({
+    distanceKm: 560,
+    travelMode: 'TRAIN',
+    daysCount: 2,
+    travellers: 1,
+    tier: 'budget',
+  });
+  // Train sleeper (~₹340) + 1 night room (₹1,100) + 2 days food (₹900) + local (₹400) ≈ ₹2,740
+  assert.ok(soloTrainBudget.totalInr > 2000 && soloTrainBudget.totalInr < 4000, `Unexpected solo train total: ${soloTrainBudget.totalInr}`);
+  assert.equal(soloTrainBudget.nights, 1);
+  assert.equal(soloTrainBudget.rooms, 1);
+
+  const familyCarBudget = estimateJourneyBudget({
+    distanceKm: 560,
+    travelMode: 'CAR',
+    daysCount: 4,
+    travellers: 4,
+    tier: 'budget',
+  });
+  assert.equal(familyCarBudget.vehicles, 1);
+  assert.equal(familyCarBudget.rooms, 2);
+  assert.equal(familyCarBudget.nights, 3);
+  assert.ok(familyCarBudget.totalInr > 18000 && familyCarBudget.totalInr < 28000, `Unexpected family car total: ${familyCarBudget.totalInr}`);
+
+  const roundTripCar = estimateJourneyBudget({
+    distanceKm: 560,
+    travelMode: 'CAR',
+    daysCount: 4,
+    travellers: 4,
+    tier: 'budget',
+    roundTrip: true,
+  });
+  assert.ok(roundTripCar.transportInr > familyCarBudget.transportInr);
+
+  const sameDayWalking = estimateJourneyBudget({
+    distanceKm: 10,
+    travelMode: 'WALKING',
+    daysCount: 1,
+    travellers: 1,
+    tier: 'budget',
+  });
+  assert.equal(sameDayWalking.transportInr, 0);
+  assert.equal(sameDayWalking.stayInr, 0);
 });

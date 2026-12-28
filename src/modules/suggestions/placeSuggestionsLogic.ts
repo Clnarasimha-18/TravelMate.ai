@@ -432,6 +432,88 @@ export function parseCoordsFromGoogleMapsUrl(
   return null;
 }
 
+/**
+ * Extracts a human-readable place name from common Google Maps URLs
+ * (e.g. /maps/place/Gandikota+Fort/@14.8154,78.2856 or ?q=Charminar,+Hyderabad).
+ */
+export function extractPlaceNameFromGoogleMapsUrl(rawUrl: string | undefined | null): string {
+  const url = (rawUrl ?? '').trim();
+  if (!url) return '';
+
+  const placeMatch = url.match(/\/maps\/place\/([^/@?#]+)/i);
+  if (placeMatch?.[1]) {
+    try {
+      const decoded = decodeURIComponent(placeMatch[1].replace(/\+/g, ' ')).trim();
+      const cleaned = decoded.split(',')[0]?.trim() ?? '';
+      if (cleaned.length >= 2 && !/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(decoded)) {
+        return cleaned.slice(0, 120);
+      }
+    } catch {
+      // Ignore malformed encoding
+    }
+  }
+
+  try {
+    const parsed = new URL(url);
+    const q = parsed.searchParams.get('q') || parsed.searchParams.get('query') || '';
+    const trimmed = q.trim();
+    if (trimmed && !/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(trimmed)) {
+      return (trimmed.split(',')[0] ?? trimmed).trim().slice(0, 120);
+    }
+  } catch {
+    // Not a full URL
+  }
+
+  return '';
+}
+
+/**
+ * Infers a best-fit destination category from a place name / short description.
+ */
+export function inferCategoryFromPlaceText(
+  name: string,
+  description = '',
+): DestinationCategoryId | null {
+  const text = `${name} ${description}`.toLowerCase();
+  if (/\b(temple|mandir|masjid|mosque|church|dargah|gurudwara|monastery|shrine|ashram|jyotirlinga|peetham|mutt|basilica|cathedral|stupa)\b/.test(text)) {
+    return 'temples-spiritual';
+  }
+  if (/\b(waterfall|waterfalls|falls|cascade|dudhsagar)\b/.test(text)) {
+    return 'waterfalls';
+  }
+  if (/\b(beach|island|islands|cov[ea]|coast|bay|lagoon|harbour|harbor)\b/.test(text)) {
+    return 'beaches-islands';
+  }
+  if (/\b(fort|palace|mahal|haveli|qila|citadel|buruju|castle|ruins)\b/.test(text)) {
+    return 'forts-palaces';
+  }
+  if (/\b(national park|wildlife|sanctuary|tiger reserve|bird sanctuary|safari|forest|biosphere)\b/.test(text)) {
+    return 'wildlife';
+  }
+  if (/\b(lake|reservoir|dam|river|backwater|backwaters|ghat)\b/.test(text)) {
+    return 'lakes-rivers';
+  }
+  if (/\b(hill station|viewpoint|view point|peak|ridge|plateau|cliff)\b/.test(text)) {
+    return 'hill-stations';
+  }
+  if (/\b(mountain|valley|pass|glacier|canyon|gorge|trek)\b/.test(text)) {
+    return 'mountains-valleys';
+  }
+  if (/\b(museum|gallery|planetarium|memorial|science centre|science center)\b/.test(text)) {
+    return 'museums';
+  }
+  if (/\b(monument|tomb|gate|tower|minar|stepwell|cave|caves|archaeological|heritage)\b/.test(text)) {
+    return 'historical-monuments';
+  }
+  if (/\b(bazaar|market|street food|food street|chaat)\b/.test(text)) {
+    return 'food-streets';
+  }
+  if (/\b(amusement|theme park|water park|film city|zoo)\b/.test(text)) {
+    return 'amusement-parks';
+  }
+  return null;
+}
+
 export interface WhatsAppAlertPayload {
   suggestionId: string;
   placeName: string;
