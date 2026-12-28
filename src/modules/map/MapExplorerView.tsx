@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Route, Trash2, Plus } from 'lucide-react';
+import { ArrowRight, Loader2, MapPin, Plus, Route, Search, Trash2, X } from 'lucide-react';
 import { useAppState } from '../auth/AuthContext';
 import { useTheme } from '../theme/ThemeContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { getCategoryShortLabel } from '../../config/appConfig';
+import { extractUniqueRegions, filterAndSortDestinations, resolveRegionQuery } from '../destinations/filters';
 import {
   INDIA_OUTLINE_PATH,
   computeRouteDistanceKm,
@@ -12,6 +13,18 @@ import {
   projectIndiaCoords,
 } from './geo';
 import type { Destination } from '../../types/domain';
+
+interface LiveMapPlace {
+  placeName: string;
+  formattedAddress: string;
+  city: string;
+  district: string;
+  state: string;
+  country: string;
+  latitude: number;
+  longitude: number;
+  placeId: string;
+}
 
 
 const CATEGORY_DOT_COLORS: Record<string, string> = {
@@ -30,11 +43,20 @@ const CATEGORY_DOT_COLORS: Record<string, string> = {
 export function MapExplorerView() {
   const { destinations } = useAppState();
   const { resolvedTheme } = useTheme();
-  const { tx, td, translateCategoryShort, formatDistanceKm, formatNumber } = useLanguage();
+  const { tx, td, translateCategoryShort, translateRegion, formatDistanceKm, formatNumber } = useLanguage();
   const [searchParams] = useSearchParams();
   const initialFocus = searchParams.get('focus');
+  const initialQuery = searchParams.get('q') ?? '';
 
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [regionFilter, setRegionFilter] = useState<string>('all');
+  const [searchInput, setSearchInput] = useState<string>(initialQuery);
+  const [appliedQuery, setAppliedQuery] = useState<string>(initialQuery);
+  const [liveResults, setLiveResults] = useState<LiveMapPlace[]>([]);
+  const [liveLoading, setLiveLoading] = useState<boolean>(false);
+  const [liveError, setLiveError] = useState<string>('');
+  const [livePin, setLivePin] = useState<LiveMapPlace | null>(null);
+
   const [selectedId, setSelectedId] = useState<string>(
     initialFocus && destinations.some((d) => d.id === initialFocus)
       ? initialFocus
@@ -42,13 +64,39 @@ export function MapExplorerView() {
   );
   const [routeIds, setRouteIds] = useState<string[]>(['tirumala-temple', 'charminar', 'hampi']);
 
+  const uniqueRegions = useMemo(() => extractUniqueRegions(destinations), [destinations]);
+
+  const queryMatchesAllRegions = useMemo(
+    () =>
+      filterAndSortDestinations(destinations, {
+        query: appliedQuery,
+        category: categoryFilter as Destination['category'] | 'all',
+        region: 'all',
+        sortBy: appliedQuery.trim() ? 'relevance' : 'popular',
+      }),
+    [destinations, appliedQuery, categoryFilter],
+  );
+
+  const regionBreakdown = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const d of queryMatchesAllRegions) {
+      counts.set(d.region, (counts.get(d.region) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [queryMatchesAllRegions]);
+
   const visibleDestinations = useMemo(() => {
-    if (categoryFilter === 'all') return destinations;
-    return destinations.filter((d) => d.category === categoryFilter);
-  }, [destinations, categoryFilter]);
+    if (regionFilter === 'all') return queryMatchesAllRegions;
+    return queryMatchesAllRegions.filter((d) => d.region === regionFilter);
+  }, [queryMatchesAllRegions, regionFilter]);
 
   const selected =
-    destinations.find((d) => d.id === selectedId) ?? visibleDestinations[0] ?? destinations[0];
+    !livePin
+      ? (visibleDestinations.find((d) => d.id === selectedId) ??
+        destinations.find((d) => d.id === selectedId) ??
+        visibleDestinations[0] ??
+        destinations[0])
+      : null;
 
   const routeStops = useMemo(
     () =>
@@ -60,10 +108,17 @@ export function MapExplorerView() {
 
   const routeTotalKm = useMemo(() => computeRouteDistanceKm(routeStops), [routeStops]);
 
-  const nearest = useMemo(
-    () => (selected ? findNearestDestinations(selected, destinations, 3) : []),
-    [selected, destinations],
-  );
+  const nearest = useMemo(() => {
+    if (livePin) {
+      const virtualOrigin = {
+        id: '__live_pin__',
+        latitude: livePin.latitude,
+        longitude: livePin.longitude,
+      } as Destination;
+      return findNearestDestinations(virtualOrigin, destinations, 4);
+    }
+    return selected ? findNearestDestinations(selected, destinations, 3) : [];
+  }, [livePin, selected, destinations]);
 
   const polylinePoints = routeStops
     .map((stop) => {
@@ -83,11 +138,95 @@ export function MapExplorerView() {
     [destinations],
   );
 
+  const runLivePlaceSearch = async (queryText: string) => {
+    const trimmed = queryText.trim();
+    if (trimmed.length < 2) {
+      setLiveError(td('Enter at least 2 characters to search the live map.'));
+      return;
+    }
+    setLiveLoading(true);
+    setLiveError('');
+    try {
+      const res = await fetch(
+        `/api/place-search?q=${encodeURIComponent(trimmed)}&indiaOnly=1`,
+      );
+      const data = (await res.json()) as { results?: LiveMapPlace[]; error?: string };
+      if (!res.ok) {
+        setLiveResults([]);
+        setLiveError(data.error || td('Live map search is temporarily unavailable.'));
+        return;
+      }
+      const list = Array.isArray(data.results) ? data.results : [];
+      setLiveResults(list);
+      if (list.length === 0) {
+        setLiveError(td('No places found in India for that search.'));
+      }
+    } catch {
+      setLiveResults([]);
+      setLiveError(td('Could not reach live map search right now.'));
+    } finally {
+      setLiveLoading(false);
+    }
+  };
+
+  const handleSearchSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = searchInput.trim();
+    setAppliedQuery(trimmed);
+    setLivePin(null);
+    setLiveResults([]);
+    setLiveError('');
+
+    if (!trimmed) {
+      return;
+    }
+
+    const detectedRegion = resolveRegionQuery(trimmed);
+    const nextRegion = detectedRegion ?? regionFilter;
+    if (detectedRegion) {
+      setRegionFilter(detectedRegion);
+    }
+
+    const matches = filterAndSortDestinations(destinations, {
+      query: trimmed,
+      category: categoryFilter as Destination['category'] | 'all',
+      region: detectedRegion ? 'all' : nextRegion,
+      sortBy: 'relevance',
+    });
+
+    if (matches.length > 0) {
+      setSelectedId(matches[0].id);
+    } else if (trimmed.length >= 2) {
+      void runLivePlaceSearch(trimmed);
+    }
+  };
+
+  const handleClearSearch = () => {
+    setSearchInput('');
+    setAppliedQuery('');
+    setRegionFilter('all');
+    setLivePin(null);
+    setLiveResults([]);
+    setLiveError('');
+  };
+
+  const handleSelectDestination = (dest: Destination) => {
+    setLivePin(null);
+    setSelectedId(dest.id);
+  };
+
+  const handleSelectLivePlace = (place: LiveMapPlace) => {
+    setLivePin(place);
+  };
+
+  const hasActiveFilter =
+    appliedQuery.trim().length > 0 || regionFilter !== 'all' || categoryFilter !== 'all';
+
   const isDark = resolvedTheme === 'dark';
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
             {tx('mapTitle')}
@@ -97,20 +236,85 @@ export function MapExplorerView() {
           </p>
         </div>
 
+        <Link
+          to="/journey"
+          className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover"
+        >
+          <Route className="h-4 w-4" />
+          <span>{td('Live Google Maps Route Planner')}</span>
+        </Link>
+      </div>
+
+      {/* Search & Filter Toolbar */}
+      <form
+        onSubmit={handleSearchSubmit}
+        role="search"
+        aria-label={td('Search map destinations')}
+        className="mb-5 flex flex-col gap-2.5 rounded-xl border border-line bg-surface p-3.5 lg:flex-row lg:items-center"
+      >
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute top-1/2 start-3 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+          <input
+            id="map-search-input"
+            type="text"
+            value={searchInput}
+            onChange={(e) => {
+              const val = e.target.value;
+              setSearchInput(val);
+              setAppliedQuery(val);
+              setLivePin(null);
+              if (!val.trim()) {
+                setLiveResults([]);
+                setLiveError('');
+              }
+            }}
+            placeholder={td('Search place, city, state, or region (e.g. Hampi, South India, Temple)...')}
+            aria-label={td('Search places on map')}
+            className="h-10 w-full rounded-lg border border-line bg-surface-muted pe-9 ps-9 text-sm text-ink placeholder:text-ink-subtle focus:border-accent focus:bg-surface focus:outline-none"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              onClick={handleClearSearch}
+              aria-label={td('Clear map search')}
+              className="absolute top-1/2 end-2 -translate-y-1/2 rounded p-1 text-ink-subtle hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            to="/journey"
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover whitespace-nowrap"
+          <button
+            type="submit"
+            data-testid="map-search-btn"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent-hover whitespace-nowrap"
           >
-            <Route className="h-4 w-4" />
-            <span>{td('Live Google Maps Route Planner')}</span>
-          </Link>
+            <Search className="h-4 w-4" />
+            <span>{td('Search')}</span>
+          </button>
+
+          <select
+            id="map-region-filter"
+            aria-label={td('Region filter')}
+            value={regionFilter}
+            onChange={(e) => setRegionFilter(e.target.value)}
+            className="h-10 rounded-lg border border-line bg-surface-muted px-3 text-sm text-ink focus:border-accent focus:outline-none"
+          >
+            <option value="all">{td('All regions')}</option>
+            {uniqueRegions.map((reg) => (
+              <option key={reg} value={reg}>
+                {translateRegion(reg)}
+              </option>
+            ))}
+          </select>
+
           <select
             id="map-category-filter"
             aria-label={td('Marker category filter')}
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink focus:border-accent focus:outline-none"
+            className="h-10 rounded-lg border border-line bg-surface-muted px-3 text-sm text-ink focus:border-accent focus:outline-none"
           >
             <option value="all">{td('All categories')} ({formatNumber(destinations.length)})</option>
             {uniqueCategories.map((catId) => (
@@ -120,7 +324,156 @@ export function MapExplorerView() {
             ))}
           </select>
         </div>
-      </div>
+      </form>
+
+      {/* Active Search Summary, Region Breakdown Pills & Quick Matches */}
+      {hasActiveFilter && (
+        <div className="mb-6 space-y-3 rounded-xl border border-line bg-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+              <span className="font-semibold text-ink tabular-nums">
+                {formatNumber(visibleDestinations.length)} {td('matching destinations')}
+              </span>
+              {appliedQuery.trim() && (
+                <span className="rounded-full bg-surface-muted px-2.5 py-0.5 text-ink">
+                  “{appliedQuery.trim()}”
+                </span>
+              )}
+              {visibleDestinations.length === 0 && appliedQuery.trim().length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => void runLivePlaceSearch(appliedQuery)}
+                  disabled={liveLoading}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent-soft px-3 py-1 text-xs font-medium text-accent-text hover:bg-accent hover:text-white disabled:opacity-60"
+                >
+                  {liveLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <MapPin className="h-3.5 w-3.5" />
+                  )}
+                  <span>{td('Search live map (OpenStreetMap)')}</span>
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                handleClearSearch();
+                setCategoryFilter('all');
+              }}
+              className="text-xs font-medium text-accent-text hover:underline"
+            >
+              {td('Reset map filters')}
+            </button>
+          </div>
+
+          {/* Clickable region distribution pills */}
+          {regionBreakdown.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="me-1 text-[11px] font-medium uppercase tracking-wide text-ink-subtle">
+                {td('Regions')}:
+              </span>
+              <button
+                type="button"
+                onClick={() => setRegionFilter('all')}
+                className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  regionFilter === 'all'
+                    ? 'border-accent bg-accent text-white'
+                    : 'border-line bg-surface-muted text-ink-muted hover:border-accent hover:text-ink'
+                }`}
+              >
+                {td('All')} ({formatNumber(queryMatchesAllRegions.length)})
+              </button>
+              {regionBreakdown.map(([reg, count]) => (
+                <button
+                  key={reg}
+                  type="button"
+                  onClick={() => setRegionFilter(reg)}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    regionFilter === reg
+                      ? 'border-accent bg-accent text-white'
+                      : 'border-line bg-surface-muted text-ink-muted hover:border-accent hover:text-ink'
+                  }`}
+                >
+                  {translateRegion(reg)} ({formatNumber(count)})
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Quick-pick destination chips */}
+          {visibleDestinations.length > 0 && (
+            <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pt-1">
+              {visibleDestinations.slice(0, 18).map((dest) => {
+                const isActive = !livePin && selected?.id === dest.id;
+                return (
+                  <button
+                    key={dest.id}
+                    type="button"
+                    onClick={() => handleSelectDestination(dest)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                      isActive
+                        ? 'border-accent bg-accent-soft font-semibold text-accent-text'
+                        : 'border-line bg-surface-muted text-ink hover:border-accent'
+                    }`}
+                  >
+                    <span>{td(dest.name)}</span>
+                    <span className="text-[11px] text-ink-subtle">· {td(dest.state)}</span>
+                  </button>
+                );
+              })}
+              {visibleDestinations.length > 18 && (
+                <span className="inline-flex items-center px-2 py-1 text-xs text-ink-subtle">
+                  +{formatNumber(visibleDestinations.length - 18)} {td('more on map')}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Live OpenStreetMap search fallback results */}
+          {liveLoading && (
+            <p className="flex items-center gap-2 text-xs text-ink-muted">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+              <span>{td('Searching OpenStreetMap for places in India...')}</span>
+            </p>
+          )}
+          {liveError && <p className="text-xs text-ink-muted">{liveError}</p>}
+          {liveResults.length > 0 && (
+            <div className="space-y-1.5 border-t border-line pt-2.5">
+              <div className="text-[11px] font-medium uppercase tracking-wide text-ink-subtle">
+                {td('Live OpenStreetMap results (click to pin on map)')}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {liveResults.map((place) => {
+                  const isActive =
+                    livePin?.latitude === place.latitude &&
+                    livePin?.longitude === place.longitude &&
+                    livePin?.placeName === place.placeName;
+                  return (
+                    <button
+                      key={`${place.placeId}-${place.latitude}-${place.longitude}`}
+                      type="button"
+                      onClick={() => handleSelectLivePlace(place)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                        isActive
+                          ? 'border-gold bg-gold/15 font-semibold text-ink'
+                          : 'border-line bg-surface-muted text-ink hover:border-gold'
+                      }`}
+                    >
+                      <MapPin className="h-3 w-3 text-gold" />
+                      <span>{place.placeName}</span>
+                      {place.state && (
+                        <span className="text-[11px] text-ink-subtle">· {place.state}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Coordinate Map Canvas */}
@@ -196,14 +549,14 @@ export function MapExplorerView() {
                       key={dest.id}
                       transform={`translate(${x}, ${y})`}
                       className="cursor-pointer"
-                      onClick={() => setSelectedId(dest.id)}
+                      onClick={() => handleSelectDestination(dest)}
                       role="button"
                       tabIndex={0}
                       aria-label={`${td(dest.name)}, ${td(dest.state)}`}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          setSelectedId(dest.id);
+                          handleSelectDestination(dest);
                         }
                       }}
                     >
@@ -235,6 +588,32 @@ export function MapExplorerView() {
                     </g>
                   );
                 })}
+
+                {/* Temporary live OpenStreetMap search pin */}
+                {livePin && (() => {
+                  const { x, y } = projectIndiaCoords(livePin.latitude, livePin.longitude);
+                  return (
+                    <g transform={`translate(${x}, ${y})`}>
+                      <circle r="15" fill="#d4af6a" opacity="0.28" />
+                      <circle
+                        r="7.5"
+                        fill="#c5a059"
+                        stroke={isDark ? '#171e1b' : '#ffffff'}
+                        strokeWidth="2.5"
+                      />
+                      <text
+                        x="12"
+                        y="4"
+                        fontSize="12"
+                        fontWeight="600"
+                        fill={isDark ? '#f3efe6' : '#1d221f'}
+                        style={{ fontFamily: 'DM Sans, sans-serif' }}
+                      >
+                        {livePin.placeName}
+                      </text>
+                    </g>
+                  );
+                })()}
               </svg>
             </div>
 
@@ -254,12 +633,78 @@ export function MapExplorerView() {
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-full bg-[#15803d]" /> {td('Hills')}
               </span>
+              {livePin && (
+                <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#c5a059]" /> {td('Live search pin')}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
         {/* Right inspector & route builder */}
         <div className="space-y-6 lg:col-span-5">
+          {livePin && (
+            <div className="rounded-xl border border-gold/50 bg-surface p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="inline-flex items-center gap-1 rounded-full bg-gold/15 px-2.5 py-0.5 text-[11px] font-medium text-ink">
+                    <MapPin className="h-3 w-3 text-gold" />
+                    <span>{td('Live OpenStreetMap pin')}</span>
+                  </div>
+                  <h2 className="mt-2 font-display text-2xl font-semibold text-ink">
+                    {livePin.placeName}
+                  </h2>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    {livePin.formattedAddress}
+                  </p>
+                </div>
+                <span className="font-mono text-xs text-ink-subtle tabular-nums">
+                  {livePin.latitude.toFixed(2)}°N, {livePin.longitude.toFixed(2)}°E
+                </span>
+              </div>
+
+              <div className="mt-5 flex flex-wrap gap-2">
+                <a
+                  href={`https://www.openstreetmap.org/?mlat=${livePin.latitude}&mlon=${livePin.longitude}#map=13/${livePin.latitude}/${livePin.longitude}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover"
+                >
+                  <span>{td('Open in OpenStreetMap')}</span>
+                  <ArrowRight className="h-4 w-4 rtl:rotate-180" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setLivePin(null)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-ink hover:bg-surface-muted"
+                >
+                  <span>{td('Back to catalog pins')}</span>
+                </button>
+              </div>
+
+              <div className="mt-6 border-t border-line pt-4">
+                <h3 className="text-xs font-semibold text-ink">{td('Nearest curated destinations (air distance)')}</h3>
+                <ul className="mt-2.5 space-y-2 text-sm">
+                  {nearest.map(({ destination: near, distanceKm }) => (
+                    <li key={near.id} className="flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectDestination(near)}
+                        className="font-medium text-ink hover:text-accent"
+                      >
+                        {td(near.name)} <span className="text-xs text-ink-subtle">· {td(near.state)}</span>
+                      </button>
+                      <span className="font-mono text-xs text-ink-subtle tabular-nums">
+                        ~{formatDistanceKm(distanceKm)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
           {selected && (
             <div className="rounded-xl border border-line bg-surface p-6">
               <div className="flex items-start justify-between gap-3">
@@ -346,7 +791,7 @@ export function MapExplorerView() {
                   >
                     <button
                       type="button"
-                      onClick={() => setSelectedId(stop.id)}
+                      onClick={() => handleSelectDestination(stop)}
                       className="flex items-center gap-2 text-left text-ink hover:text-accent"
                     >
                       <span className="font-mono text-xs text-ink-subtle tabular-nums">{formatNumber(idx + 1)}.</span>

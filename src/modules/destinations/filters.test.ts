@@ -126,3 +126,54 @@ test('computes category counts and active filter count accurately', () => {
     3,
   );
 });
+
+test('region queries match strictly without cross-region district leakage', () => {
+  const north = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'north', sortBy: 'relevance' });
+  assert.ok(north.length > 0);
+  assert.ok(north.every((d) => d.region === 'North India'));
+
+  const northIndia = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'North India', sortBy: 'relevance' });
+  assert.equal(northIndia.length, north.length);
+
+  const south = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'south', sortBy: 'relevance' });
+  assert.ok(south.length > 0);
+  assert.ok(south.every((d) => d.region === 'South India'));
+
+  const northeast = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'north east', sortBy: 'relevance' });
+  assert.ok(northeast.length > 0);
+  assert.ok(northeast.every((d) => d.region === 'Northeast India'));
+
+  const east = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'east india', sortBy: 'relevance' });
+  assert.ok(east.length > 0);
+  assert.ok(east.every((d) => d.region === 'East India'));
+
+  const west = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'west india', sortBy: 'relevance' });
+  assert.ok(west.length > 0);
+  assert.ok(west.every((d) => d.region === 'West India'));
+
+  const central = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'central india', sortBy: 'relevance' });
+  assert.ok(central.length > 0);
+  assert.ok(central.every((d) => d.region === 'Central India'));
+});
+
+test('word-prefix matching prevents false substring hits like Nagoa for Goa and supports city aliases', () => {
+  const goa = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'goa', sortBy: 'relevance' });
+  assert.ok(goa.length > 0);
+  assert.ok(goa.every((d) => d.state === 'Goa'));
+
+  const bangalore = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'Bangalore', sortBy: 'relevance' });
+  const bengaluru = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'Bengaluru', sortBy: 'relevance' });
+  assert.equal(bangalore.length, bengaluru.length);
+  assert.ok(bangalore.length > 0);
+
+  const bombay = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'Bombay', sortBy: 'relevance' });
+  assert.ok(bombay.length > 0);
+  assert.ok(bombay.some((d) => d.city === 'Mumbai'));
+
+  const orissa = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'Orissa', sortBy: 'relevance' });
+  assert.ok(orissa.length > 0);
+  assert.ok(orissa.every((d) => d.state === 'Odisha'));
+
+  const banaras = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'Banaras', sortBy: 'relevance' });
+  assert.ok(banaras.length > 0);
+});

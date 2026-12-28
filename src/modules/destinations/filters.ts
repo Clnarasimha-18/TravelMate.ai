@@ -228,20 +228,116 @@ export function matchesInterestFilter(dest: Destination, interest: string): bool
 }
 
 /**
+ * Exact region query aliases so searching "north", "south india", "northeast", etc.
+ * returns strictly that region instead of leaking across districts like "North Goa",
+ * "South Delhi", "West Bengal", or substring "northeast".includes("north").
+ */
+const REGION_QUERY_MAP: Record<string, string> = {
+  south: 'South India',
+  'south india': 'South India',
+  'southern india': 'South India',
+  north: 'North India',
+  'north india': 'North India',
+  'northern india': 'North India',
+  northeast: 'Northeast India',
+  'north east': 'Northeast India',
+  'north-east': 'Northeast India',
+  'northeast india': 'Northeast India',
+  'north east india': 'Northeast India',
+  'north-east india': 'Northeast India',
+  'seven sisters': 'Northeast India',
+  east: 'East India',
+  'east india': 'East India',
+  'eastern india': 'East India',
+  west: 'West India',
+  'west india': 'West India',
+  'western india': 'West India',
+  central: 'Central India',
+  'central india': 'Central India',
+};
+
+/**
+ * Common alternate/former Indian city & state names mapped to catalog spellings.
+ */
+const SEARCH_QUERY_ALIASES: Record<string, string> = {
+  bangalore: 'bengaluru',
+  bombay: 'mumbai',
+  madras: 'chennai',
+  calcutta: 'kolkata',
+  cochin: 'kochi',
+  trivandrum: 'thiruvananthapuram',
+  banaras: 'varanasi',
+  benares: 'varanasi',
+  kashi: 'varanasi',
+  mysore: 'mysuru',
+  pondicherry: 'puducherry',
+  allahabad: 'prayagraj',
+  orissa: 'odisha',
+  uttaranchal: 'uttarakhand',
+  poona: 'pune',
+  gurgaon: 'gurugram',
+  'port blair': 'sri vijaya puram',
+  simla: 'shimla',
+  alleppey: 'alappuzha',
+  vizag: 'visakhapatnam',
+  baroda: 'vadodara',
+};
+
+function normalizeQueryText(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function resolveRegionQuery(rawQuery: string): string | null {
+  const normalized = normalizeQueryText(rawQuery);
+  return REGION_QUERY_MAP[normalized] ?? null;
+}
+
+function expandQueryAliases(normalized: string): string[] {
+  const variants = new Set<string>([normalized]);
+  if (SEARCH_QUERY_ALIASES[normalized]) {
+    variants.add(SEARCH_QUERY_ALIASES[normalized]);
+  }
+  const replaced = normalized
+    .split(' ')
+    .map((tok) => SEARCH_QUERY_ALIASES[tok] ?? tok)
+    .join(' ');
+  variants.add(replaced);
+  return Array.from(variants);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesWordPrefix(haystack: string, term: string): boolean {
+  if (!term) return false;
+  const re = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(term)}`);
+  return re.test(haystack);
+}
+
+/**
  * Deterministic search relevance ranking used when a query string is active.
  * Returns 0 when the destination does not match the query.
  */
 export function computeSearchRelevanceScore(dest: Destination, rawQuery: string): number {
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) return 1;
+  const normalized = normalizeQueryText(rawQuery);
+  if (!normalized) return 1;
+
+  // Strict region matching for region-only queries (avoids North Goa in North India,
+  // South Delhi in South India, and Northeast India inside North/East India).
+  const targetRegion = resolveRegionQuery(normalized);
+  if (targetRegion) {
+    return dest.region.toLowerCase() === targetRegion.toLowerCase() ? 100 : 0;
+  }
 
   const name = dest.name.toLowerCase();
   const city = dest.city.toLowerCase();
   const district = (dest.district ?? '').toLowerCase();
   const state = dest.state.toLowerCase();
   const country = dest.country.toLowerCase();
+  const region = dest.region.toLowerCase();
   const structuredMeta = [
-    dest.region,
+    region,
     dest.category.replace(/-/g, ' '),
     dest.type,
     ...dest.tags,
@@ -252,29 +348,47 @@ export function computeSearchRelevanceScore(dest: Destination, rawQuery: string)
   const body = `${dest.shortDescription} ${dest.description}`.toLowerCase();
   const haystack = `${name} ${city} ${district} ${state} ${country} ${structuredMeta} ${body}`;
 
-  const tokens = query.split(/\s+/).filter(Boolean);
-  const allTokensMatch = tokens.every((t) => haystack.includes(t));
-  if (!haystack.includes(query) && !allTokensMatch) {
-    return 0;
+  let bestScore = 0;
+
+  for (const query of expandQueryAliases(normalized)) {
+    const tokens = query.split(/\s+/).filter(Boolean);
+    const hasPhraseMatch = matchesWordPrefix(haystack, query);
+    const allTokensMatch = tokens.every((t) => matchesWordPrefix(haystack, t));
+
+    if (!hasPhraseMatch && !allTokensMatch) {
+      continue;
+    }
+
+    let score = 0;
+    if (name === query) score += 100;
+    else if (name.startsWith(query)) score += 80;
+    else if (matchesWordPrefix(name, query)) score += 65;
+    else if (tokens.every((t) => matchesWordPrefix(name, t))) score += 55;
+
+    if (city === query || district === query || state === query || country === query) score += 50;
+    else if (city.startsWith(query) || district.startsWith(query) || state.startsWith(query)) score += 42;
+    else if (
+      matchesWordPrefix(city, query) ||
+      matchesWordPrefix(district, query) ||
+      matchesWordPrefix(state, query) ||
+      matchesWordPrefix(country, query)
+    ) {
+      score += 35;
+    }
+
+    if (region === query) score += 45;
+    else if (matchesWordPrefix(structuredMeta, query)) score += 28;
+    else if (tokens.some((t) => matchesWordPrefix(structuredMeta, t))) score += 14;
+
+    if (matchesWordPrefix(body, query)) score += 15;
+    else if (allTokensMatch) score += 10;
+
+    if (score > bestScore) {
+      bestScore = score;
+    }
   }
 
-  let score = 0;
-  if (name === query) score += 100;
-  else if (name.startsWith(query)) score += 80;
-  else if (name.includes(query)) score += 65;
-  else if (tokens.every((t) => name.includes(t))) score += 55;
-
-  if (city === query || district === query || state === query || country === query) score += 50;
-  else if (city.startsWith(query) || district.startsWith(query) || state.startsWith(query)) score += 42;
-  else if (city.includes(query) || district.includes(query) || state.includes(query) || country.includes(query)) score += 35;
-
-  if (structuredMeta.includes(query)) score += 28;
-  else if (tokens.some((t) => structuredMeta.includes(t))) score += 14;
-
-  if (body.includes(query)) score += 15;
-  else if (allTokensMatch) score += 10;
-
-  return score;
+  return bestScore;
 }
 
 export function filterAndSortDestinations(

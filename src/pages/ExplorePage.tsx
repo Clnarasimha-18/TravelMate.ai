@@ -162,6 +162,23 @@ export function ExplorePage() {
     [destinations, filters, favouriteIds],
   );
 
+  const regionBreakdown = useMemo(() => {
+    const queryActive = filters.query.trim().length > 0;
+    if (!queryActive && filters.region === 'all') return [];
+    const base = filterAndSortDestinations(
+      destinations,
+      { ...filters, region: 'all' },
+      favouriteIds,
+    );
+    const counts = new Map<string, number>();
+    for (const d of base) {
+      counts.set(d.region, (counts.get(d.region) ?? 0) + 1);
+    }
+    const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    if (entries.length <= 1 && filters.region === 'all') return [];
+    return entries;
+  }, [destinations, filters, favouriteIds]);
+
   const totalPages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
   const safeStartPage = Math.min(page, totalPages);
   const safeEndPage = Math.min(Math.max(endPage, safeStartPage), totalPages);
@@ -587,6 +604,42 @@ export function ExplorePage() {
             onPatch={patchFilters}
             onResetAll={resetAll}
           />
+
+          {regionBreakdown.length > 0 && (
+            <div
+              className="mb-5 flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-surface px-4 py-3"
+              aria-label={td('Results by region')}
+            >
+              <span className="me-1 text-[11px] font-medium uppercase tracking-wide text-ink-subtle">
+                {td('By region')}:
+              </span>
+              <button
+                type="button"
+                onClick={() => patchFilters({ region: 'all' })}
+                className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  filters.region === 'all'
+                    ? 'border-accent bg-accent text-white'
+                    : 'border-line bg-surface-muted text-ink-muted hover:border-accent hover:text-ink'
+                }`}
+              >
+                {td('All regions')} ({regionBreakdown.reduce((sum, [, c]) => sum + c, 0)})
+              </button>
+              {regionBreakdown.map(([reg, count]) => (
+                <button
+                  key={reg}
+                  type="button"
+                  onClick={() => patchFilters({ region: reg })}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    filters.region === reg
+                      ? 'border-accent bg-accent text-white'
+                      : 'border-line bg-surface-muted text-ink-muted hover:border-accent hover:text-ink'
+                  }`}
+                >
+                  {translateRegion(reg)} ({count})
+                </button>
+              ))}
+            </div>
+          )}
 
           {results.length === 0 ? (
             <EmptyState
