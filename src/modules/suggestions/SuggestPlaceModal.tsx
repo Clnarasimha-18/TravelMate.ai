@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Compass,
   Copy,
   Image as ImageIcon,
   Link2,
@@ -14,6 +16,7 @@ import {
   MapPin,
   MessageCircle,
   Plus,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -21,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { DESTINATION_CATEGORIES } from '../../config/appConfig';
-import type { DestinationCategoryId, SuggestedAttraction } from '../../types/domain';
+import type { Destination, DestinationCategoryId, SuggestedAttraction } from '../../types/domain';
 import { MAX_SUGGESTED_ATTRACTIONS } from '../../lib/firestoreValidation';
 import { useAppState } from '../auth/AuthContext';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -121,6 +124,8 @@ function makeInitialForm(prefillName = ''): FormState {
   };
 }
 
+type SuggestionFlowMode = 'choose' | 'main' | 'attraction';
+
 export function SuggestPlaceModal({
   open,
   initialPlaceName = '',
@@ -128,6 +133,17 @@ export function SuggestPlaceModal({
 }: SuggestPlaceModalProps) {
   const { destinations } = useAppState();
   const { td, translateCategoryShort } = useLanguage();
+
+  const [flowMode, setFlowMode] = useState<SuggestionFlowMode>('choose');
+  const [mainDetailsUnlocked, setMainDetailsUnlocked] = useState(false);
+  const [showMainMapPicker, setShowMainMapPicker] = useState(false);
+
+  // Key Attraction mode state (Step 1: pick Main Destination, Step 2: paste link or search map, Step 3: edit auto-filled details)
+  const [parentSearch, setParentSearch] = useState('');
+  const [selectedParentDest, setSelectedParentDest] = useState<Destination | null>(null);
+  const [attrDetailsUnlocked, setAttrDetailsUnlocked] = useState(false);
+  const [attrBestTime, setAttrBestTime] = useState('');
+  const [showAttrMapPicker, setShowAttrMapPicker] = useState(true);
 
   const [form, setForm] = useState<FormState>(() => makeInitialForm(initialPlaceName));
   const [submitting, setSubmitting] = useState(false);
@@ -157,6 +173,14 @@ export function SuggestPlaceModal({
 
   useEffect(() => {
     if (!open) return;
+    setFlowMode('choose');
+    setMainDetailsUnlocked(false);
+    setShowMainMapPicker(false);
+    setParentSearch('');
+    setSelectedParentDest(null);
+    setAttrDetailsUnlocked(false);
+    setAttrBestTime('');
+    setShowAttrMapPicker(true);
     setForm(makeInitialForm(initialPlaceName));
     setQuickAttractionName('');
     setSuggestedAttractions([]);
@@ -479,6 +503,12 @@ export function SuggestPlaceModal({
     }
 
     setAutoFillingLink(false);
+    if (flowMode === 'main') {
+      setMainDetailsUnlocked(true);
+    } else if (flowMode === 'attraction') {
+      setAttrDetailsUnlocked(true);
+      setShowAttrMapPicker(false);
+    }
     const placeSummary = [finalName || null, resolvedCity && resolvedCity !== finalName ? resolvedCity : null, resolvedState || null]
       .filter(Boolean)
       .join(', ');
@@ -490,31 +520,76 @@ export function SuggestPlaceModal({
     });
   };
 
+  const handleSelectParentDestination = (dest: Destination) => {
+    setSelectedParentDest(dest);
+    setParentSearch('');
+    setAttrDetailsUnlocked(false);
+    setShowAttrMapPicker(true);
+    setLinkStatus(null);
+    setError(null);
+    setAutoPhotoSource('');
+    setImgPreviewFailed(false);
+    lastAutoFilledUrlRef.current = '';
+    setForm((prev) => ({
+      ...makeInitialForm(''),
+      city: dest.city,
+      district: dest.district || dest.city,
+      state: dest.state,
+      country: dest.country || 'India',
+      category: dest.category,
+      latitude: dest.latitude,
+      longitude: dest.longitude,
+      optionalContactEmail: prev.optionalContactEmail,
+    }));
+  };
+
+  const handleResetFlowMode = () => {
+    setFlowMode('choose');
+    setMainDetailsUnlocked(false);
+    setShowMainMapPicker(false);
+    setSelectedParentDest(null);
+    setAttrDetailsUnlocked(false);
+    setShowAttrMapPicker(true);
+    setLinkStatus(null);
+    setLocationFeedback(null);
+    setError(null);
+  };
+
   const handleLocationPicked = (picked: PickedLocation) => {
     setLocationFeedback(null);
     const guessedCategory = inferCategoryFromPlaceText(picked.placeName);
     setForm((prev) => ({
       ...prev,
-      placeName: prev.placeName.trim() ? prev.placeName : picked.placeName,
+      placeName: flowMode === 'attraction' ? (picked.placeName || prev.placeName) : (prev.placeName.trim() ? prev.placeName : picked.placeName),
       locationName:
         picked.formattedAddress ||
         [picked.placeName, picked.city, picked.state].filter(Boolean).join(', ') ||
         prev.locationName,
-      city: picked.city || prev.city,
-      district: picked.district || prev.district,
-      state: picked.state || prev.state,
-      country: picked.country || prev.country || 'India',
+      city: picked.city || prev.city || selectedParentDest?.city || '',
+      district: picked.district || prev.district || selectedParentDest?.district || '',
+      state: picked.state || prev.state || selectedParentDest?.state || '',
+      country: picked.country || prev.country || selectedParentDest?.country || 'India',
       category: prev.category === 'hidden-gems' && guessedCategory ? guessedCategory : prev.category,
       latitude: picked.latitude,
       longitude: picked.longitude,
     }));
 
+    if (flowMode === 'attraction') {
+      setAttrDetailsUnlocked(true);
+      setShowAttrMapPicker(false);
+    }
+
     if (picked.placeName.trim().length >= 3) {
-      void fetchPlaceInfoAndPhoto(picked.placeName, picked.city, picked.state, {
-        overwritePhoto: false,
-        overwriteDescription: false,
-        silentIfEmpty: true,
-      });
+      void fetchPlaceInfoAndPhoto(
+        picked.placeName,
+        picked.city || selectedParentDest?.city || '',
+        picked.state || selectedParentDest?.state || '',
+        {
+          overwritePhoto: flowMode === 'attraction',
+          overwriteDescription: false,
+          silentIfEmpty: true,
+        },
+      );
     }
   };
 
@@ -603,22 +678,34 @@ export function SuggestPlaceModal({
     e.preventDefault();
     setError(null);
 
-    if (form.placeName.trim().length < 2) {
-      setError(td('Please enter the place name (at least 2 characters).'));
+    const isAttractionMode = flowMode === 'attraction';
+    if (isAttractionMode && !selectedParentDest) {
+      setError(td('Please select the main destination first.'));
       return;
     }
-    if (form.city.trim().length < 2) {
+
+    if (form.placeName.trim().length < 2) {
+      setError(
+        isAttractionMode
+          ? td('Please enter the key attraction name (at least 2 characters).')
+          : td('Please enter the place name (at least 2 characters).'),
+      );
+      return;
+    }
+    const effectiveCity = form.city.trim() || selectedParentDest?.city || '';
+    const effectiveState = form.state.trim() || selectedParentDest?.state || '';
+    if (effectiveCity.length < 2) {
       setError(td('Please enter the city or district.'));
       return;
     }
-    if (form.state.trim().length < 2) {
+    if (effectiveState.length < 2) {
       setError(td('Please enter the state or Union Territory.'));
       return;
     }
-    const effectiveCountry = form.country.trim() || 'India';
+    const effectiveCountry = form.country.trim() || selectedParentDest?.country || 'India';
     const effectiveLocation =
       form.locationName.trim() ||
-      [form.placeName.trim(), form.city.trim(), form.state.trim(), effectiveCountry]
+      [form.placeName.trim(), effectiveCity, effectiveState, effectiveCountry]
         .filter(Boolean)
         .join(', ');
 
@@ -631,22 +718,39 @@ export function SuggestPlaceModal({
       return;
     }
 
-    // If visitor typed an attraction name in the quick input and forgot to click Add, include it automatically
-    let mergedAttractions = [...suggestedAttractions];
-    const pendingQuickName = quickAttractionName.trim();
-    if (pendingQuickName.length >= 2 && mergedAttractions.length < MAX_SUGGESTED_ATTRACTIONS) {
-      nextAttrSeqRef.current += 1;
-      mergedAttractions.push({
-        id: `attr-${Date.now().toString(36)}-${nextAttrSeqRef.current}`,
-        name: pendingQuickName,
-        category: form.category,
-        shortDescription: '',
-        locationName: '',
-        latitude: form.latitude,
-        longitude: form.longitude,
-        bestVisitingTime: '',
-        imageUrl: '',
-      });
+    // Build attractions array depending on flow mode
+    let mergedAttractions: SuggestedAttraction[] = [];
+    if (isAttractionMode && selectedParentDest) {
+      mergedAttractions = [
+        {
+          id: `attr-${Date.now().toString(36)}-1`,
+          name: form.placeName.trim(),
+          category: form.category,
+          shortDescription: form.description.trim().slice(0, 300),
+          locationName: effectiveLocation,
+          latitude: form.latitude,
+          longitude: form.longitude,
+          bestVisitingTime: attrBestTime.trim().slice(0, 120),
+          imageUrl: form.submittedImageReference.trim(),
+        },
+      ];
+    } else {
+      mergedAttractions = [...suggestedAttractions];
+      const pendingQuickName = quickAttractionName.trim();
+      if (pendingQuickName.length >= 2 && mergedAttractions.length < MAX_SUGGESTED_ATTRACTIONS) {
+        nextAttrSeqRef.current += 1;
+        mergedAttractions.push({
+          id: `attr-${Date.now().toString(36)}-${nextAttrSeqRef.current}`,
+          name: pendingQuickName,
+          category: form.category,
+          shortDescription: '',
+          locationName: '',
+          latitude: form.latitude,
+          longitude: form.longitude,
+          bestVisitingTime: '',
+          imageUrl: '',
+        });
+      }
     }
 
     const cleanedAttractions = mergedAttractions.filter((a) => a.name.trim().length > 0);
@@ -661,19 +765,28 @@ export function SuggestPlaceModal({
       }
     }
 
+    const submitPlaceName =
+      isAttractionMode && selectedParentDest
+        ? `${form.placeName.trim()} (at ${selectedParentDest.name})`.slice(0, 140)
+        : form.placeName;
+    const submitWhyAdd =
+      isAttractionMode && selectedParentDest
+        ? `Key attraction for existing main destination: ${selectedParentDest.name} [parentId:${selectedParentDest.id}]${form.whyAdd.trim() ? ` — ${form.whyAdd.trim()}` : ''}`.slice(0, 600)
+        : form.whyAdd;
+
     setSubmitting(true);
     const result = await submitPlaceSuggestion({
-      placeName: form.placeName,
+      placeName: submitPlaceName,
       locationName: effectiveLocation,
-      city: form.city,
-      district: form.district || form.city,
-      state: form.state,
+      city: effectiveCity,
+      district: form.district || effectiveCity,
+      state: effectiveState,
       country: effectiveCountry,
       category: form.category,
       latitude: form.latitude,
       longitude: form.longitude,
       description: form.description,
-      whyAdd: form.whyAdd,
+      whyAdd: submitWhyAdd,
       mapLink: form.mapLink,
       submittedImageReference: form.submittedImageReference,
       optionalContactEmail: form.optionalContactEmail,
@@ -690,10 +803,10 @@ export function SuggestPlaceModal({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             suggestionId: result.suggestionId,
-            placeName: form.placeName.trim(),
+            placeName: submitPlaceName.trim(),
             category: form.category,
-            city: form.city.trim(),
-            state: form.state.trim(),
+            city: effectiveCity,
+            state: effectiveState,
             country: effectiveCountry,
             latitude: form.latitude,
             longitude: form.longitude,
@@ -733,6 +846,36 @@ export function SuggestPlaceModal({
     form.optionalContactEmail.trim(),
   ].filter(Boolean).length;
 
+  const filteredParentDestinations = (() => {
+    const q = parentSearch.trim().toLowerCase();
+    const list = q
+      ? destinations.filter(
+          (d) =>
+            d.name.toLowerCase().includes(q) ||
+            d.city.toLowerCase().includes(q) ||
+            d.state.toLowerCase().includes(q),
+        )
+      : destinations;
+    return list.slice(0, 12);
+  })();
+
+  const attrDistanceFromParentKm =
+    selectedParentDest && flowMode === 'attraction'
+      ? Number(
+          haversineDistanceKm(
+            selectedParentDest.latitude,
+            selectedParentDest.longitude,
+            form.latitude,
+            form.longitude,
+          ).toFixed(1),
+        )
+      : null;
+
+  const showSubmitFooter =
+    !submittedRefId &&
+    ((flowMode === 'main' && mainDetailsUnlocked) ||
+      (flowMode === 'attraction' && Boolean(selectedParentDest) && attrDetailsUnlocked));
+
   return (
     <div
       role="dialog"
@@ -760,7 +903,11 @@ export function SuggestPlaceModal({
               {td('Suggest a Missing Place')}
             </h2>
             <p className="mt-0.5 text-xs text-ink-muted">
-              {td('Just 3 quick fields — add your place in under 30 seconds.')}
+              {flowMode === 'choose'
+                ? td('Choose whether to add a Main Destination or a Key Attraction inside an existing destination.')
+                : flowMode === 'main'
+                  ? td('Paste a Google Maps link to auto-fill details & photo, then review and edit if needed.')
+                  : td('Select the main destination, then paste a map link or search on the map.')}
             </p>
           </div>
           <button
@@ -835,6 +982,14 @@ export function SuggestPlaceModal({
                 <button
                   type="button"
                   onClick={() => {
+                    setFlowMode('choose');
+                    setMainDetailsUnlocked(false);
+                    setShowMainMapPicker(false);
+                    setSelectedParentDest(null);
+                    setAttrDetailsUnlocked(false);
+                    setAttrBestTime('');
+                    setShowAttrMapPicker(true);
+                    setParentSearch('');
                     setForm(makeInitialForm(''));
                     setQuickAttractionName('');
                     setSuggestedAttractions([]);
@@ -863,6 +1018,423 @@ export function SuggestPlaceModal({
                 </button>
               </div>
             </div>
+          ) : flowMode === 'choose' ? (
+            <div className="space-y-4 py-2" data-testid="suggest-place-mode-picker">
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  data-testid="choose-main-destination-btn"
+                  onClick={() => {
+                    setFlowMode('main');
+                    setMainDetailsUnlocked(false);
+                    setShowMainMapPicker(false);
+                    setLinkStatus(null);
+                    setError(null);
+                  }}
+                  className="group flex flex-col items-start gap-3 rounded-2xl border border-line bg-canvas p-5 text-left transition-all hover:border-accent hover:bg-accent-soft/40"
+                >
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent-soft text-accent transition-colors group-hover:bg-accent group-hover:text-white">
+                    <Compass className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="font-display text-base font-semibold text-ink">
+                      {td('Main Destination')}
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                      {td('Add a new temple, fort, beach, hill station, waterfall, or hidden gem. Just paste the Google Maps link to auto-fill everything.')}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="choose-key-attraction-btn"
+                  onClick={() => {
+                    setFlowMode('attraction');
+                    setSelectedParentDest(null);
+                    setAttrDetailsUnlocked(false);
+                    setShowAttrMapPicker(true);
+                    setLinkStatus(null);
+                    setError(null);
+                  }}
+                  className="group flex flex-col items-start gap-3 rounded-2xl border border-line bg-canvas p-5 text-left transition-all hover:border-gold hover:bg-gold/10"
+                >
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gold/15 text-gold transition-colors group-hover:bg-gold group-hover:text-white">
+                    <Sparkles className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="font-display text-base font-semibold text-ink">
+                      {td('Key Attraction Destination')}
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                      {td('Add a specific spot inside an existing destination. Select the main destination first, then paste a link or search on the map.')}
+                    </p>
+                  </div>
+                </button>
+              </div>
+              <p className="text-center text-[11px] text-ink-subtle">
+                {td('All submissions go to the Admin for quick verification before appearing on TravelMate AI.')}
+              </p>
+            </div>
+          ) : flowMode === 'attraction' ? (
+            <form id="suggest-place-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+              {/* Hidden honeypot */}
+              <div className="hidden" aria-hidden="true">
+                <label htmlFor="suggest-place-website">Website</label>
+                <input
+                  id="suggest-place-website"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={form.website}
+                  onChange={(e) => setForm({ ...form, website: e.target.value })}
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleResetFlowMode}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{td('Back to Main / Key Attraction')}</span>
+              </button>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-rose-300/70 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-900 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {/* Step 1: Select the Main Destination */}
+              {!selectedParentDest ? (
+                <div className="space-y-3 rounded-xl border border-line bg-canvas/70 p-4">
+                  <div className="text-xs font-semibold text-ink">
+                    {td('Step 1: Select the Main Destination you want to add a key attraction to')}
+                  </div>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 start-3 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+                    <input
+                      type="text"
+                      value={parentSearch}
+                      onChange={(e) => setParentSearch(e.target.value)}
+                      placeholder={td('Search main destination (e.g., Hampi, Tirumala, Charminar)...')}
+                      autoFocus
+                      className="h-10 w-full rounded-lg border border-line bg-surface pe-3 ps-9 text-xs text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                    {filteredParentDestinations.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-ink-subtle">
+                        {td('No matching main destination found. Try another name or add it as a Main Destination.')}
+                      </p>
+                    ) : (
+                      filteredParentDestinations.map((dest) => (
+                        <button
+                          key={dest.id}
+                          type="button"
+                          onClick={() => handleSelectParentDestination(dest)}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-left text-xs transition-colors hover:border-accent hover:bg-accent-soft/40"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-ink">{td(dest.name)}</div>
+                            <div className="truncate text-[11px] text-ink-muted">
+                              {td(dest.city)}, {td(dest.state)}
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-[11px] font-medium text-accent-text">
+                            {td('Select')} →
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Selected Main Destination Banner */}
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-gold/40 bg-gold/10 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-gold">
+                        {td('Main Destination')}
+                      </div>
+                      <div className="truncate text-sm font-semibold text-ink">
+                        {td(selectedParentDest.name)}{' '}
+                        <span className="font-normal text-xs text-ink-muted">
+                          · {td(selectedParentDest.city)}, {td(selectedParentDest.state)}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedParentDest(null);
+                        setAttrDetailsUnlocked(false);
+                        setLinkStatus(null);
+                      }}
+                      className="shrink-0 rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:border-accent"
+                    >
+                      {td('Change')}
+                    </button>
+                  </div>
+
+                  {/* Step 2: Paste Google Maps Link OR Search on Map */}
+                  <div className="space-y-2 rounded-xl border border-accent/35 bg-accent-soft/40 p-3.5">
+                    <label htmlFor="sug-attr-map-link" className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                      <Link2 className="h-3.5 w-3.5 text-accent" />
+                      <span>{td('Paste Google Maps link to auto-fill details & photo')}</span>
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="sug-attr-map-link"
+                        type="text"
+                        maxLength={500}
+                        value={form.mapLink}
+                        onChange={(e) => handleMapLinkChange(e.target.value)}
+                        placeholder={td('Paste maps.app.goo.gl/... or google.com/maps/place/... or lat, lng')}
+                        className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        data-testid="attr-autofill-map-link-btn"
+                        disabled={autoFillingLink || !form.mapLink.trim()}
+                        onClick={() => void handleAutoFillFromMapLink()}
+                        className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+                      >
+                        {autoFillingLink ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        <span>{autoFillingLink ? td('Filling...') : td('Auto-fill')}</span>
+                      </button>
+                    </div>
+                    {linkStatus && (
+                      <p
+                        className={`text-[11px] font-medium ${
+                          linkStatus.type === 'ok'
+                            ? 'text-emerald-700 dark:text-emerald-300'
+                            : linkStatus.type === 'err'
+                              ? 'text-rose-700 dark:text-rose-300'
+                              : 'text-ink-muted'
+                        }`}
+                      >
+                        {linkStatus.text}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* OR Search in Map */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">
+                        {td('Or search & pick this attraction on the map')}
+                      </span>
+                      {attrDetailsUnlocked && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAttrMapPicker((v) => !v)}
+                          className="text-[11px] font-medium text-accent-text hover:underline"
+                        >
+                          {showAttrMapPicker ? td('Hide map') : td('Adjust pin on map')}
+                        </button>
+                      )}
+                    </div>
+                    {(!attrDetailsUnlocked || showAttrMapPicker) && (
+                      <LocationPickerMap
+                        label="Search attraction on map"
+                        value={{
+                          placeName: form.placeName,
+                          city: form.city || selectedParentDest.city,
+                          district: form.district || selectedParentDest.district,
+                          state: form.state || selectedParentDest.state,
+                          country: form.country || selectedParentDest.country,
+                          latitude: form.latitude,
+                          longitude: form.longitude,
+                        }}
+                        anchorPoint={{
+                          lat: selectedParentDest.latitude,
+                          lng: selectedParentDest.longitude,
+                          title: selectedParentDest.name,
+                          subtitle: `${selectedParentDest.city}, ${selectedParentDest.state}`,
+                        }}
+                        catalog={destinations}
+                        onChange={handleLocationPicked}
+                        heightClass="h-48"
+                      />
+                    )}
+                  </div>
+
+                  {!attrDetailsUnlocked && (
+                    <div className="text-center">
+                      <button
+                        type="button"
+                        onClick={() => setAttrDetailsUnlocked(true)}
+                        className="text-xs font-medium text-ink-muted underline-offset-2 hover:text-ink hover:underline"
+                      >
+                        {td('Or fill attraction details manually')}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Step 3: Auto-filled Editable Key Attraction Details */}
+                  {attrDetailsUnlocked && (
+                    <div className="space-y-3.5 rounded-xl border border-line bg-canvas/70 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-ink">
+                          {td('Review & edit key attraction details')}
+                        </span>
+                        {attrDistanceFromParentKm !== null && Number.isFinite(attrDistanceFromParentKm) && (
+                          <span className="rounded-full bg-surface px-2.5 py-0.5 font-mono text-[10px] text-ink-muted border border-line">
+                            {attrDistanceFromParentKm} km {td('from')} {td(selectedParentDest.name)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label htmlFor="sug-attr-name" className="mb-1 block text-xs font-semibold text-ink">
+                            {td('Attraction name')} <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            id="sug-attr-name"
+                            type="text"
+                            required
+                            maxLength={140}
+                            value={form.placeName}
+                            onChange={(e) => setForm({ ...form, placeName: e.target.value })}
+                            placeholder={td('e.g., Vithala Temple Stone Chariot')}
+                            className="h-10 w-full rounded-lg border border-line bg-surface px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="sug-attr-category" className="mb-1 block text-xs font-semibold text-ink">
+                            {td('Category')}
+                          </label>
+                          <select
+                            id="sug-attr-category"
+                            value={form.category}
+                            onChange={(e) => setForm({ ...form, category: e.target.value as DestinationCategoryId })}
+                            className="h-10 w-full rounded-lg border border-line bg-surface px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                          >
+                            {DESTINATION_CATEGORIES.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {translateCategoryShort(cat.id, cat.label)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label htmlFor="sug-attr-best-time" className="mb-1 block text-[11px] font-medium text-ink-muted">
+                            {td('Best visiting time (optional)')}
+                          </label>
+                          <input
+                            id="sug-attr-best-time"
+                            type="text"
+                            maxLength={120}
+                            value={attrBestTime}
+                            onChange={(e) => setAttrBestTime(e.target.value)}
+                            placeholder={td('e.g., Sunrise, Morning, Evening')}
+                            className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-xs text-ink"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="sug-attr-city" className="mb-1 block text-[11px] font-medium text-ink-muted">
+                            {td('City / District')}
+                          </label>
+                          <input
+                            id="sug-attr-city"
+                            type="text"
+                            maxLength={80}
+                            value={form.city}
+                            onChange={(e) => setForm({ ...form, city: e.target.value })}
+                            className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-xs text-ink"
+                          />
+                        </div>
+                      </div>
+
+                      {/* HD Photo Preview */}
+                      <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-3 sm:flex-row sm:items-center">
+                        {validImagePreview ? (
+                          <img
+                            src={form.submittedImageReference.trim()}
+                            alt={form.placeName || td('Attraction photograph')}
+                            referrerPolicy="no-referrer"
+                            onError={() => setImgPreviewFailed(true)}
+                            className="h-18 w-24 shrink-0 rounded-md border border-line object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-18 w-24 shrink-0 items-center justify-center rounded-md border border-dashed border-line bg-canvas text-ink-subtle">
+                            {autoFillPhotoLoading ? (
+                              <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                            ) : (
+                              <ImageIcon className="h-4 w-4" />
+                            )}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-ink">
+                              {td('Attraction photo (auto-fetched)')}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={autoFillPhotoLoading || form.placeName.trim().length < 2}
+                              onClick={() =>
+                                void fetchPlaceInfoAndPhoto(
+                                  form.placeName,
+                                  form.city || selectedParentDest.city,
+                                  form.state || selectedParentDest.state,
+                                  { overwritePhoto: true, overwriteDescription: false },
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent-text hover:bg-accent hover:text-white disabled:opacity-50"
+                            >
+                              {autoFillPhotoLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                              <span>{validImagePreview ? td('Refresh') : td('Find HD photo')}</span>
+                            </button>
+                          </div>
+                          <input
+                            type="url"
+                            maxLength={500}
+                            value={form.submittedImageReference}
+                            onChange={(e) => {
+                              setImgPreviewFailed(false);
+                              setAutoPhotoSource('');
+                              setForm({ ...form, submittedImageReference: e.target.value });
+                            }}
+                            placeholder="https://..."
+                            className="h-8 w-full rounded-md border border-line bg-canvas px-2.5 text-[11px] text-ink"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="sug-attr-desc" className="mb-1 block text-[11px] font-medium text-ink-muted">
+                          {td('Short description / highlight')}
+                        </label>
+                        <textarea
+                          id="sug-attr-desc"
+                          rows={2}
+                          maxLength={1200}
+                          value={form.description}
+                          onChange={(e) => setForm({ ...form, description: e.target.value })}
+                          placeholder={td('Auto-filled from Wikipedia or add what makes this spot special')}
+                          className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </form>
           ) : (
             <form id="suggest-place-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
               {/* Hidden honeypot for basic spam filtering */}
@@ -877,6 +1449,15 @@ export function SuggestPlaceModal({
                   onChange={(e) => setForm({ ...form, website: e.target.value })}
                 />
               </div>
+
+              <button
+                type="button"
+                onClick={handleResetFlowMode}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{td('Back to Main / Key Attraction')}</span>
+              </button>
 
               {error && (
                 <div
@@ -904,6 +1485,7 @@ export function SuggestPlaceModal({
                     id="sug-map-link-top"
                     type="text"
                     maxLength={500}
+                    autoFocus={!mainDetailsUnlocked}
                     value={form.mapLink}
                     onChange={(e) => handleMapLinkChange(e.target.value)}
                     placeholder={td('Paste maps.app.goo.gl/... or google.com/maps/place/... or lat, lng')}
@@ -939,26 +1521,49 @@ export function SuggestPlaceModal({
                 )}
               </div>
 
-              {/* Easy location picker: search any place, paste link, My GPS, or click map */}
+              {!mainDetailsUnlocked ? (
+                <div className="py-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setMainDetailsUnlocked(true)}
+                    className="text-xs font-medium text-ink-muted underline-offset-2 hover:text-ink hover:underline"
+                  >
+                    {td("Don't have a map link? Enter details manually")}
+                  </button>
+                </div>
+              ) : (
+              <>
+              {/* Optional map pin adjuster (hidden by default so auto-filled details stay clean) */}
               <div className="space-y-2">
-                <LocationPickerMap
-                  label="Or search & pick location on map"
-                  value={{
-                    placeName: form.placeName,
-                    city: form.city,
-                    district: form.district,
-                    state: form.state,
-                    country: form.country,
-                    latitude: form.latitude,
-                    longitude: form.longitude,
-                  }}
-                  catalog={destinations}
-                  onChange={handleLocationPicked}
-                  heightClass="h-44"
-                />
-                <p className="text-[11px] text-ink-muted">
-                  {td('When you submit, the Admin receives a real-time notification to verify and publish this place on the website.')}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-ink-muted">
+                    {td('Review or edit any auto-filled detail below. Admin receives a real-time notification to verify and publish.')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowMainMapPicker((v) => !v)}
+                    className="shrink-0 text-[11px] font-medium text-accent-text hover:underline"
+                  >
+                    {showMainMapPicker ? td('Hide map') : td('Adjust pin on map')}
+                  </button>
+                </div>
+                {showMainMapPicker && (
+                  <LocationPickerMap
+                    label="Adjust location on map"
+                    value={{
+                      placeName: form.placeName,
+                      city: form.city,
+                      district: form.district,
+                      state: form.state,
+                      country: form.country,
+                      latitude: form.latitude,
+                      longitude: form.longitude,
+                    }}
+                    catalog={destinations}
+                    onChange={handleLocationPicked}
+                    heightClass="h-44"
+                  />
+                )}
               </div>
 
               {/* Step 1: Ultra-simple required fields */}
@@ -1500,12 +2105,14 @@ export function SuggestPlaceModal({
                   </div>
                 )}
               </div>
+              </>
+              )}
             </form>
           )}
         </div>
 
         {/* Footer actions */}
-        {!submittedRefId && (
+        {showSubmitFooter && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-5 py-3.5 sm:px-6">
             <span className="font-mono text-[11px] text-ink-subtle">
               {form.latitude.toFixed(4)}, {form.longitude.toFixed(4)}
@@ -1525,7 +2132,13 @@ export function SuggestPlaceModal({
                 className="inline-flex items-center gap-2 rounded-lg bg-accent px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>{submitting ? td('Submitting...') : td('Submit Place')}</span>
+                <span>
+                  {submitting
+                    ? td('Submitting...')
+                    : flowMode === 'attraction'
+                      ? td('Submit Key Attraction')
+                      : td('Submit Place')}
+                </span>
               </button>
             </div>
           </div>
