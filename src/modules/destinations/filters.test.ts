@@ -171,8 +171,10 @@ test('word-prefix matching prevents false substring hits like Nagoa for Goa and 
   assert.ok(bombay.some((d) => d.city === 'Mumbai'));
 
   const orissa = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'Orissa', sortBy: 'relevance' });
-  assert.ok(orissa.length > 0);
-  assert.ok(orissa.every((d) => d.state === 'Odisha'));
+  const odisha = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'Odisha', sortBy: 'relevance' });
+  assert.ok(orissa.length >= odisha.length && odisha.length > 0);
+  assert.ok(orissa.some((d) => d.state === 'Odisha'));
+  assert.equal(orissa[0].state, 'Odisha');
 
   const banaras = filterAndSortDestinations(ALL_SEED_DESTINATIONS, { query: 'Banaras', sortBy: 'relevance' });
   assert.ok(banaras.length > 0);

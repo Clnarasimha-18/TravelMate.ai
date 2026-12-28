@@ -1,17 +1,22 @@
 import type { Destination } from '../../types/domain';
 import { SEED_DESTINATIONS } from './seedData';
 import { EXPANDED_INDIA_DESTINATIONS } from './indiaCatalogData';
+import { INDIA_FAMOUS_EXPANSION_DESTINATIONS } from './indiaExpansionData';
 import { normalizeLegacyImageUrl } from './photoResolver';
 
 const STORAGE_KEY = 'travelmate_ai_destinations_v1';
 const CATALOG_VERSION_KEY = 'travelmate_ai_catalog_version';
-const CURRENT_CATALOG_VERSION = 'v3-hd-photos';
+const CURRENT_CATALOG_VERSION = 'v4-india-50-expansion';
 
-/** Complete merged seed catalog (31 flagship + 200+ pan-India expansion across all 28 states & 8 UTs). */
+/** Complete merged seed catalog (31 flagship + 360+ pan-India destinations across all 28 states & 8 UTs). */
 export const ALL_SEED_DESTINATIONS: Destination[] = (() => {
   const seen = new Set<string>();
   const combined: Destination[] = [];
-  for (const item of [...SEED_DESTINATIONS, ...EXPANDED_INDIA_DESTINATIONS]) {
+  for (const item of [
+    ...SEED_DESTINATIONS,
+    ...EXPANDED_INDIA_DESTINATIONS,
+    ...INDIA_FAMOUS_EXPANSION_DESTINATIONS,
+  ]) {
     if (!seen.has(item.id)) {
       seen.add(item.id);
       combined.push(item);
