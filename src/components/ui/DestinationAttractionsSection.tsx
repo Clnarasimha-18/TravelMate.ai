@@ -37,6 +37,22 @@ interface AttractionAutoInfo {
 
 const ATTR_INFO_CACHE_PREFIX = 'tm_attr_info_v1_';
 
+/**
+ * Curated high-definition 3D architectural visuals strictly matched to each exact landmark.
+ * Key format: `${destinationId}::${attractionName.toLowerCase().trim()}`.
+ */
+const CURATED_ATTRACTION_3D_IMAGES: Record<string, string> = {
+  'tirumala-temple::silathoranam natural rock arch': '/images/attractions/silathoranam-tirumala.jpg',
+  'tirumala-temple::swami pushkarini': '/images/attractions/swami-pushkarini-tirumala.jpg',
+  'hampi::vittala temple & stone chariot': '/images/attractions/vittala-stone-chariot-hampi.jpg',
+  'amber-fort::sheesh mahal': '/images/attractions/sheesh-mahal-amber-fort.jpg',
+  'amber-fort::ganesh pol gateway': '/images/attractions/ganesh-pol-amber-fort.jpg',
+};
+
+function getCuratedAttraction3DImage(destinationId: string, attractionName: string): string | undefined {
+  return CURATED_ATTRACTION_3D_IMAGES[`${destinationId}::${attractionName.trim().toLowerCase()}`];
+}
+
 function readAttrInfoCache(destId: string): Record<string, AttractionAutoInfo> {
   try {
     const raw = localStorage.getItem(`${ATTR_INFO_CACHE_PREFIX}${destId}`);
@@ -224,7 +240,12 @@ export function DestinationAttractionsSection({
   useEffect(() => {
     const cached = readAttrInfoCache(destination.id);
     setAutoInfoById(cached);
-    const missing = attractions.filter((a) => !a.imageUrl && !(a.id in cached));
+    const missing = attractions.filter(
+      (a) =>
+        !a.imageUrl &&
+        !getCuratedAttraction3DImage(destination.id, a.name) &&
+        !(a.id in cached),
+    );
     if (missing.length === 0) return;
 
     let active = true;
@@ -269,7 +290,10 @@ export function DestinationAttractionsSection({
 
   const active3DInfo = viewer3DAttraction ? autoInfoById[viewer3DAttraction.id] : undefined;
   const active3DImage = viewer3DAttraction
-    ? viewer3DAttraction.imageUrl || active3DInfo?.imageUrl || undefined
+    ? viewer3DAttraction.imageUrl ||
+      getCuratedAttraction3DImage(destination.id, viewer3DAttraction.name) ||
+      active3DInfo?.imageUrl ||
+      undefined
     : undefined;
 
   return (
@@ -302,7 +326,11 @@ export function DestinationAttractionsSection({
         <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
           {attractions.map((attr, idx) => {
             const autoInfo = autoInfoById[attr.id];
-            const effectiveImage = attr.imageUrl || autoInfo?.imageUrl || undefined;
+            const effectiveImage =
+              attr.imageUrl ||
+              getCuratedAttraction3DImage(destination.id, attr.name) ||
+              autoInfo?.imageUrl ||
+              undefined;
             const effectiveShort =
               !isDerivedAttraction(attr) || !autoInfo?.shortDescription
                 ? attr.shortDescription
