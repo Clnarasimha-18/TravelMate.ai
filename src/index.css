@@ -134,6 +134,101 @@
   color: #83cfa7;
 }
 
+/* Luxury Animated Creator Card in Footer */
+@keyframes tm-border-flow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes tm-card-shimmer {
+  0% { transform: translateX(-140%) skewX(-18deg); }
+  55%, 100% { transform: translateX(260%) skewX(-18deg); }
+}
+
+@keyframes tm-name-shine {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+@keyframes tm-avatar-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.5px); }
+}
+
+@keyframes tm-pulse-dot {
+  0%, 100% { transform: scale(1); opacity: 0.9; box-shadow: 0 0 0 0 rgba(212, 175, 106, 0.55); }
+  50% { transform: scale(1.15); opacity: 1; box-shadow: 0 0 0 5px rgba(212, 175, 106, 0); }
+}
+
+.tm-creator-card {
+  position: relative;
+  padding: 1.5px;
+  border-radius: 1rem;
+  background: linear-gradient(
+    120deg,
+    rgba(212, 175, 106, 0.72),
+    rgba(47, 115, 84, 0.55),
+    rgba(212, 175, 106, 0.25),
+    rgba(131, 207, 167, 0.65),
+    rgba(212, 175, 106, 0.72)
+  );
+  background-size: 280% 280%;
+  animation: tm-border-flow 6.5s ease-in-out infinite;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 280ms ease;
+}
+
+.tm-creator-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 28px -10px rgba(212, 175, 106, 0.32), 0 6px 18px -8px rgba(47, 115, 84, 0.35);
+}
+
+.tm-creator-card-inner {
+  position: relative;
+  overflow: hidden;
+  border-radius: calc(1rem - 1.5px);
+  background: linear-gradient(135deg, var(--tm-surface) 0%, var(--tm-surface-muted) 100%);
+}
+
+.tm-creator-shimmer {
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(212, 175, 106, 0.14) 50%,
+    transparent 100%
+  );
+  animation: tm-card-shimmer 5.2s ease-in-out infinite;
+}
+
+.tm-creator-name {
+  background: linear-gradient(
+    95deg,
+    var(--tm-ink) 0%,
+    var(--tm-gold) 40%,
+    var(--tm-ink) 65%,
+    var(--tm-gold) 100%
+  );
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: tm-name-shine 5s linear infinite;
+}
+
+.tm-creator-avatar {
+  animation: tm-avatar-float 3.8s ease-in-out infinite;
+  background: linear-gradient(135deg, #1b4332 0%, #2f7354 55%, #a67c37 100%);
+  box-shadow: 0 0 0 2px rgba(212, 175, 106, 0.38), 0 4px 14px -4px rgba(212, 175, 106, 0.45);
+}
+
+.tm-creator-dot {
+  animation: tm-pulse-dot 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
