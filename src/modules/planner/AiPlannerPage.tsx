@@ -18,7 +18,12 @@ import {
 } from 'lucide-react';
 import { useAppState } from '../auth/AuthContext';
 import { useLanguage } from '../i18n/LanguageContext';
-import { extractFieldErrors, plannerFormSchema } from '../destinations/validation';
+import {
+  extractFieldErrors,
+  getLocalCurrentMonthIso,
+  getLocalTodayIso,
+  plannerFormSchema,
+} from '../destinations/validation';
 import {
   generateItineraryApi,
   modifyItineraryApi,
@@ -113,6 +118,21 @@ export function AiPlannerPage() {
   const destSearchWrapRef = useRef<HTMLDivElement>(null);
   const [travelDateMode, setTravelDateMode] = useState<'month' | 'date'>('month');
   const [travelDate, setTravelDate] = useState('');
+
+  const minDate = getLocalTodayIso();
+  const minMonth = getLocalCurrentMonthIso();
+  const upcomingMonths = (() => {
+    const base = new Date();
+    base.setDate(1);
+    const items: Array<{ value: string; label: string }> = [];
+    for (let i = 0; i < 6; i += 1) {
+      const d = new Date(base.getFullYear(), base.getMonth() + i, 1);
+      const val = getLocalCurrentMonthIso(d);
+      const label = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+      items.push({ value: val, label });
+    }
+    return items;
+  })();
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -585,6 +605,7 @@ export function AiPlannerPage() {
                       onClick={() => {
                         setTravelDateMode('month');
                         setTravelDate('');
+                        setFieldErrors((prev) => ({ ...prev, travelDate: '' }));
                       }}
                       className={`rounded px-2 py-0.5 ${
                         travelDateMode === 'month' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
@@ -597,6 +618,7 @@ export function AiPlannerPage() {
                       onClick={() => {
                         setTravelDateMode('date');
                         setTravelDate('');
+                        setFieldErrors((prev) => ({ ...prev, travelDate: '' }));
                       }}
                       className={`rounded px-2 py-0.5 ${
                         travelDateMode === 'date' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
@@ -609,10 +631,38 @@ export function AiPlannerPage() {
                 <input
                   id="plan-date"
                   type={travelDateMode === 'month' ? 'month' : 'date'}
+                  min={travelDateMode === 'month' ? minMonth : minDate}
                   value={travelDate}
-                  onChange={(e) => setTravelDate(e.target.value)}
+                  onChange={(e) => {
+                    setTravelDate(e.target.value);
+                    setFieldErrors((prev) => ({ ...prev, travelDate: '' }));
+                  }}
                   className="h-10 w-full rounded-lg border border-line bg-surface-muted px-3 text-sm text-ink focus:border-accent focus:bg-surface focus:outline-none"
                 />
+                {travelDateMode === 'month' && (
+                  <div className="mt-2 flex flex-wrap gap-1.5" aria-label={td('Upcoming months')}>
+                    {upcomingMonths.map((m) => (
+                      <button
+                        key={m.value}
+                        type="button"
+                        onClick={() => {
+                          setTravelDate(m.value);
+                          setFieldErrors((prev) => ({ ...prev, travelDate: '' }));
+                        }}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                          travelDate === m.value
+                            ? 'border-accent bg-accent text-white'
+                            : 'border-line bg-surface-muted text-ink-muted hover:border-accent/60 hover:text-ink'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {fieldErrors.travelDate && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{td(fieldErrors.travelDate)}</p>
+                )}
               </div>
               <div>
                 <label htmlFor="plan-days" className="mb-1.5 block text-xs font-medium text-ink-muted">

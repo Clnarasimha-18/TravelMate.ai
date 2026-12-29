@@ -69,13 +69,45 @@ export const destinationFormSchema = z.object({
   tagsText: z.string().optional().default(''),
 });
 
+export function getLocalTodayIso(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getLocalCurrentMonthIso(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export function isTodayOrFutureTravelValue(raw: string, now: Date = new Date()): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (/^\d{4}-\d{2}$/.test(trimmed)) {
+    return trimmed >= getLocalCurrentMonthIso(now);
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed >= getLocalTodayIso(now);
+  }
+  return true;
+}
+
 export const plannerFormSchema = z.object({
   startingLocation: z.string().trim().min(2, 'Enter a starting city or location.').max(80),
   destination: z.string().trim().min(2, 'Enter a destination or region.').max(100),
   days: z.coerce.number().int().min(1, 'Trip must be at least 1 day.').max(14, 'Maximum 14 days per generated plan.'),
   travellers: z.coerce.number().int().min(1, 'At least 1 traveller required.').max(20, 'Maximum 20 travellers.'),
   budgetLevel: z.enum(['Budget', 'Moderate', 'Comfort', 'Luxury']),
-  travelDate: z.string().trim().optional().default(''),
+  travelDate: z
+    .string()
+    .trim()
+    .optional()
+    .default('')
+    .refine((val) => isTodayOrFutureTravelValue(val), {
+      message: 'Please select today or a future date/month.',
+    }),
   preferences: z.string().trim().max(400).optional().default(''),
   interests: z.array(z.string()).min(1, 'Select at least one interest.'),
 });

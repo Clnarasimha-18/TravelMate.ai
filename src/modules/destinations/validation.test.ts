@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {
   destinationFormSchema,
   extractFieldErrors,
+  getLocalCurrentMonthIso,
+  getLocalTodayIso,
   isSafeHttpUrl,
+  isTodayOrFutureTravelValue,
   plannerFormSchema,
 } from './validation';
 
@@ -51,4 +54,29 @@ test('accepts valid planner form input', () => {
     interests: ['Temples', 'Food'],
   });
   assert.equal(result.success, true);
+});
+
+test('allows only today/current month or future travel dates and months', () => {
+  const fixedNow = new Date(2026, 11, 29); // Dec 29, 2026
+  assert.equal(getLocalTodayIso(fixedNow), '2026-12-29');
+  assert.equal(getLocalCurrentMonthIso(fixedNow), '2026-12');
+
+  assert.equal(isTodayOrFutureTravelValue('', fixedNow), true);
+  assert.equal(isTodayOrFutureTravelValue('2026-12-29', fixedNow), true);
+  assert.equal(isTodayOrFutureTravelValue('2027-01-15', fixedNow), true);
+  assert.equal(isTodayOrFutureTravelValue('2026-12-28', fixedNow), false);
+  assert.equal(isTodayOrFutureTravelValue('2026-12', fixedNow), true);
+  assert.equal(isTodayOrFutureTravelValue('2027-03', fixedNow), true);
+  assert.equal(isTodayOrFutureTravelValue('2026-11', fixedNow), false);
+
+  const pastRes = plannerFormSchema.safeParse({
+    startingLocation: 'Hyderabad',
+    destination: 'Tirumala Temple',
+    days: 3,
+    travellers: 2,
+    budgetLevel: 'Moderate',
+    travelDate: '2020-01-01',
+    interests: ['Temples'],
+  });
+  assert.equal(pastRes.success, false);
 });
