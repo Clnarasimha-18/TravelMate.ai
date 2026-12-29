@@ -3,7 +3,9 @@ import type { CategoryMeta, TravelCollection } from '../types/domain';
 export const APP_CONFIG = {
   brandName: 'TravelMate AI',
   tagline: 'Discover India in high-definition photography. Plan your journey with AI.',
-  contactEmail: 'hello@travelmate-ai.example',
+  contactEmail: 'clnarasimha08@gmail.com',
+  developerName: 'C L Narasimha',
+  developerGithub: 'https://github.com/Clnarasimha-18',
   defaultCountry: 'India',
   apiBaseUrl: '/api',
   features: {

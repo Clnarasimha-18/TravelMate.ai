@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { PlusCircle } from 'lucide-react';
+import { Github, Mail, PlusCircle } from 'lucide-react';
 import { APP_CONFIG } from '../../config/appConfig';
 import { useLanguage } from '../../modules/i18n/LanguageContext';
 import { useSuggestPlace } from '../../modules/suggestions/SuggestPlaceContext';
@@ -27,9 +27,29 @@ export function Footer() {
             <p className="mt-3 max-w-md text-sm leading-relaxed text-ink-muted">
               {t('footerTagline')}
             </p>
-            <p className="mt-4 text-xs text-ink-subtle">
-              {APP_CONFIG.contactEmail}
-            </p>
+            <div className="mt-5 space-y-1.5 text-xs text-ink-muted">
+              <p className="font-medium text-ink">
+                {td('Created by')} {APP_CONFIG.developerName}
+              </p>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                <a
+                  href={`mailto:${APP_CONFIG.contactEmail}`}
+                  className="inline-flex items-center gap-1.5 text-ink-muted transition-colors hover:text-accent-text"
+                >
+                  <Mail className="h-3.5 w-3.5 shrink-0" />
+                  <span>{APP_CONFIG.contactEmail}</span>
+                </a>
+                <a
+                  href={APP_CONFIG.developerGithub}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-ink-muted transition-colors hover:text-accent-text"
+                >
+                  <Github className="h-3.5 w-3.5 shrink-0" />
+                  <span>GitHub</span>
+                </a>
+              </div>
+            </div>
           </div>
 
           <div>
