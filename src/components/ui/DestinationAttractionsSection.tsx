@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
@@ -6,7 +6,6 @@ import {
   Clock,
   Compass,
   ExternalLink,
-  Image as ImageIcon,
   MapPin,
   Navigation,
   Route,
@@ -57,6 +56,139 @@ function writeAttrInfoCache(destId: string, map: Record<string, AttractionAutoIn
   }
 }
 
+function getEsriSatelliteTileUrl(lat: number, lng: number, zoom = 16): string {
+  const safeLat = Number.isFinite(lat) ? Math.max(-85, Math.min(85, lat)) : 17.385;
+  const safeLng = Number.isFinite(lng) ? Math.max(-180, Math.min(180, lng)) : 78.4867;
+  const n = 2 ** zoom;
+  const x = Math.floor(((safeLng + 180) / 360) * n);
+  const latRad = (safeLat * Math.PI) / 180;
+  const y = Math.floor(
+    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n,
+  );
+  return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${zoom}/${y}/${x}`;
+}
+
+interface AttractionCardMediaProps {
+  imageUrl?: string;
+  alt: string;
+  lat: number;
+  lng: number;
+  indexLabel: string;
+  categoryLabel: string;
+  isSelected: boolean;
+  onOpen3D: () => void;
+}
+
+function Attraction3DCardMedia({
+  imageUrl,
+  alt,
+  lat,
+  lng,
+  indexLabel,
+  categoryLabel,
+  isSelected,
+  onOpen3D,
+}: AttractionCardMediaProps) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const [tileFailed, setTileFailed] = useState(false);
+  const [glare, setGlare] = useState({ x: 50, y: 35, rx: 0, ry: 0 });
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
+
+  const usePhoto = Boolean(imageUrl && !imgFailed);
+  const satelliteUrl = getEsriSatelliteTileUrl(lat, lng, 16);
+
+  const handleMove = (e: MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const py = (e.clientY - rect.top) / Math.max(1, rect.height);
+    setGlare({
+      x: Math.round(px * 100),
+      y: Math.round(py * 100),
+      rx: Number(((0.5 - py) * 10).toFixed(2)),
+      ry: Number(((px - 0.5) * 12).toFixed(2)),
+    });
+  };
+
+  return (
+    <div
+      className="tm-attr-3d-stage relative h-44 w-full overflow-hidden bg-[#0a1612]"
+      onMouseMove={handleMove}
+      onMouseLeave={() => setGlare({ x: 50, y: 35, rx: 0, ry: 0 })}
+    >
+      <div
+        className="tm-attr-3d-frame relative h-full w-full"
+        style={{ transform: `rotateX(${glare.rx}deg) rotateY(${glare.ry}deg)` }}
+      >
+        {usePhoto ? (
+          <img
+            src={imageUrl}
+            alt={alt}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover transition-transform duration-500 hover:scale-105"
+          />
+        ) : !tileFailed ? (
+          <div className="relative h-full w-full overflow-hidden bg-[#0a1612]">
+            <img
+              src={satelliteUrl}
+              alt={`${alt} 3D aerial view`}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={() => setTileFailed(true)}
+              className="tm-attr-3d-aerial h-full w-full object-cover"
+            />
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <span className="h-3.5 w-3.5 rounded-full border-2 border-white bg-gold shadow-[0_0_16px_4px_rgba(212,175,106,0.75)]" />
+            </div>
+          </div>
+        ) : (
+          <div className="h-full w-full bg-gradient-to-br from-[#0e221b] via-[#1b4332] to-[#3f3116]" />
+        )}
+
+        {/* Specular 3D lighting + gold horizon vignette */}
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: `radial-gradient(circle at ${glare.x}% ${glare.y}%, rgba(255,245,214,0.22), transparent 58%)`,
+          }}
+        />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-black/30" />
+
+        {/* Floating number badge */}
+        <span
+          className={`absolute top-2.5 left-2.5 flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white text-[11px] font-bold text-white shadow ${
+            isSelected ? 'bg-rose-600' : 'bg-amber-600'
+          }`}
+        >
+          {indexLabel}
+        </span>
+
+        {/* Source pill */}
+        <span className="absolute top-2.5 right-2.5 rounded-full border border-gold/45 bg-black/60 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-gold backdrop-blur-sm">
+          {usePhoto ? '3D HD Photo' : '3D Aerial'} · {categoryLabel}
+        </span>
+
+        {/* Open full interactive 3D button */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen3D();
+          }}
+          className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full border border-gold/65 bg-black/75 px-2.5 py-1 text-[10px] font-semibold text-gold backdrop-blur-sm transition-colors hover:bg-black"
+        >
+          <Box className="h-3 w-3" />
+          <span>3D HD View</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface DestinationAttractionsSectionProps {
   destination: Destination;
   attractions: Attraction[];
@@ -98,7 +230,7 @@ export function DestinationAttractionsSection({
     let active = true;
     (async () => {
       const next = { ...cached };
-      for (const attr of missing.slice(0, 8)) {
+      for (const attr of missing) {
         if (!active) return;
         try {
           const resp = await fetch(
@@ -223,89 +355,37 @@ export function DestinationAttractionsSection({
               <article
                 key={attr.id}
                 onClick={() => onSelectAttraction(attr)}
-                className={`flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-canvas transition-all ${
+                className={`tm-attr-3d-frame flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-canvas ${
                   isSelected
                     ? 'border-rose-500 shadow-md ring-2 ring-rose-500/20'
-                    : 'border-line hover:border-gold/60'
+                    : 'border-line hover:border-gold/70'
                 }`}
               >
-                {effectiveImage ? (
-                  <div className="relative h-40 w-full overflow-hidden bg-surface-muted">
-                    <img
-                      src={effectiveImage}
-                      alt={td(localizedName)}
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
-                    />
-                    <span
-                      className={`absolute top-2.5 left-2.5 flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white text-[11px] font-bold text-white shadow ${
-                        isSelected ? 'bg-rose-600' : 'bg-amber-600'
-                      }`}
-                    >
-                      {formatNumber(idx + 1)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setViewer3DAttraction(attr);
-                      }}
-                      className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full border border-gold/60 bg-black/70 px-2.5 py-1 text-[10px] font-semibold text-gold backdrop-blur-sm hover:bg-black/90"
-                    >
-                      <Box className="h-3 w-3" />
-                      <span>3D HD</span>
-                    </button>
-                  </div>
-                ) : !derived ? (
-                  <div className="relative h-40 w-full overflow-hidden bg-surface-muted">
-                    <div className="flex h-full items-center justify-center text-ink-subtle">
-                      <ImageIcon className="h-7 w-7 opacity-50" />
-                    </div>
-                    <span
-                      className={`absolute top-2.5 left-2.5 flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white text-[11px] font-bold text-white shadow ${
-                        isSelected ? 'bg-rose-600' : 'bg-amber-600'
-                      }`}
-                    >
-                      {formatNumber(idx + 1)}
-                    </span>
-                  </div>
-                ) : null}
+                <Attraction3DCardMedia
+                  imageUrl={effectiveImage}
+                  alt={td(localizedName)}
+                  lat={attr.latitude}
+                  lng={attr.longitude}
+                  indexLabel={formatNumber(idx + 1)}
+                  categoryLabel={translateCategoryShort(attr.category, getCategoryLabel(attr.category))}
+                  isSelected={isSelected}
+                  onOpen3D={() => setViewer3DAttraction(attr)}
+                />
 
                 <div className="flex flex-1 flex-col p-4">
-                  {derived && !effectiveImage ? (
-                    <div className="flex items-start gap-2.5">
-                      <span
-                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white shadow-sm ${
-                          isSelected ? 'bg-rose-600' : 'bg-amber-600'
-                        }`}
-                      >
-                        {formatNumber(idx + 1)}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-display text-base font-semibold text-ink">
-                          {td(localizedName)}
-                        </h3>
-                        <p className="mt-0.5 text-[11px] text-ink-muted">
-                          {approx
-                            ? td('Connected near main destination (approx. pin)')
-                            : td('Connected via OpenStreetMap')}
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="text-[11px] font-medium text-gold">
-                        {translateCategoryShort(attr.category, getCategoryLabel(attr.category))}
-                      </div>
-                      <h3 className="mt-1 font-display text-base font-semibold text-ink">
-                        {td(localizedName)}
-                      </h3>
-                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-muted">
-                        {td(localizedShort)}
-                      </p>
-                    </>
-                  )}
+                  <div className="text-[11px] font-medium text-gold">
+                    {translateCategoryShort(attr.category, getCategoryLabel(attr.category))}
+                  </div>
+                  <h3 className="mt-1 font-display text-base font-semibold text-ink">
+                    {td(localizedName)}
+                  </h3>
+                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-muted">
+                    {derived && !autoInfo?.shortDescription
+                      ? approx
+                        ? td('Connected near main destination — open 3D HD View for aerial preview & card download.')
+                        : td('Connected via OpenStreetMap — open 3D HD View for interactive tilt & card download.')
+                      : td(localizedShort)}
+                  </p>
 
                   <div className="mt-3 space-y-1.5 border-t border-line/70 pt-3 text-[11px] text-ink-muted">
                     <div className="flex items-start gap-1.5">

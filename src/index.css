@@ -229,6 +229,30 @@
   animation: tm-pulse-dot 2.4s ease-in-out infinite;
 }
 
+/* Interactive 3D Key Attraction Card Visual Depth */
+.tm-attr-3d-stage {
+  perspective: 950px;
+}
+
+.tm-attr-3d-frame {
+  transform-style: preserve-3d;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, border-color 220ms ease;
+}
+
+.tm-attr-3d-frame:hover {
+  box-shadow: 0 18px 34px -14px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(212, 175, 106, 0.5);
+}
+
+.tm-attr-3d-aerial {
+  transform: perspective(560px) rotateX(40deg) scale(1.38);
+  filter: saturate(1.18) contrast(1.06);
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tm-attr-3d-frame:hover .tm-attr-3d-aerial {
+  transform: perspective(560px) rotateX(28deg) scale(1.26);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
